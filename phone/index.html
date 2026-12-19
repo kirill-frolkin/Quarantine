@@ -1,55 +1,12 @@
 <!doctype html>
-<html lang="ru"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#122d53">
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
 <title>Менеджер карантина</title>
-<style>
-body{margin:0;background:#e6edf5;color:#182f4b;font:15px system-ui;display:flex;flex-direction:column;height:100dvh}
-header{padding:9px 14px;display:flex;gap:14px;align-items:center;background:white}
-#screen{flex:1;min-height:0}button,input{padding:8px;background:#eff5ff;color:#154fab;border:0;border-radius:7px;font:inherit}
-input{width:135px}#status{flex:1}form{display:flex;gap:5px}
-@media(max-width:650px){header{flex-wrap:wrap;font-size:13px}#status{min-width:170px}}
-</style>
-<header><span id="status">Подключение к программе…</span>
-<form><input aria-label="Текст для ввода" placeholder="Текст для ввода" autocomplete="off" type="password"><button type="button" id="reveal">Показать</button><button>Ввести</button></form>
-<button id="zoom">Увеличить</button></header>
-<div id="screen"></div>
-<script type="module">
-import RFB from './core/rfb.js';
-const status = document.querySelector('#status');
-const screen = document.querySelector('#screen');
-if (!location.hash.slice(1)) {
-    status.textContent = "Для входа откройте полную ссылку или отсканируйте QR-код.";
-    document.querySelector("form").hidden = true;
-    document.querySelector("#zoom").hidden = true;
-} else {
-const rfb = new RFB(screen,(location.protocol==='https:'?'wss://':'ws://')+location.host+'/'+location.hash.slice(1));
-rfb.scaleViewport = true;
-rfb.background = '#e6edf5';
-rfb.addEventListener('connect',()=>{ status.textContent='Учебный сеанс · используйте временный пароль'; });
-rfb.addEventListener('disconnect',()=>{ status.textContent='Сеанс завершён. Обновите страницу для нового входа.'; });
-document.querySelector('#zoom').onclick = event=>{
-    rfb.scaleViewport = !rfb.scaleViewport;
-    rfb.clipViewport = !rfb.scaleViewport;
-    rfb.dragViewport = !rfb.scaleViewport;
-    event.target.textContent = rfb.scaleViewport ? 'Увеличить' : 'Вписать';
-};
-document.querySelector("#reveal").onclick = event=>{
-    const field = document.querySelector("input");
-    field.type = field.type === "password" ? "text" : "password";
-    event.target.textContent = field.type === "password" ? "Показать" : "Скрыть";
-};
-document.querySelector('form').onsubmit = event=>{
-    event.preventDefault();
-    const field = document.querySelector('input');
-    for (const char of field.value) {
-        const point = char.codePointAt(0);
-        rfb.sendKey(point < 256 ? point : point + 0x01000000);
-    }
-    field.value='';
-    field.blur();
-    field.type="password";
-    document.querySelector("#reveal").textContent="Показать";
-};
-}
-</script></html>
+<header><div><svg viewBox="0 0 32 36" width="29" height="32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M16 2 29 7v9q0 11-13 18Q3 27 3 16V7Z"/><path d="m9 17 5 5 9-10"/></svg>Менеджер карантина</div></header>
+<main><div id="view"></div><p id="message" role="status"></p></main>
+<script src="/app.js" defer></script>
+</html>

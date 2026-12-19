@@ -1,12 +1,26 @@
 #include "database.h"
 #include <QPasswordDigestor>
+#ifdef MOBILE_SERVER
+#include <openssl/evp.h>
+#endif
 using namespace std;
 
 bool accountExists() { return QFile::exists("account.bin"); }
 
 static QByteArray passwordDigest(const QString &password, const QByteArray &salt) {
+#ifdef MOBILE_SERVER
+    // На сервере используем оптимизированную реализацию того же PBKDF2.
+    QByteArray input = password.toUtf8();
+    QByteArray hash(32, 0);
+    int ok = PKCS5_PBKDF2_HMAC(input.constData(), input.size(),
+        reinterpret_cast<const unsigned char *>(salt.constData()), salt.size(),
+        210000, EVP_sha256(), hash.size(), reinterpret_cast<unsigned char *>(hash.data()));
+    require(ok == 1, "Не удалось обработать пароль.");
+    return hash;
+#else
     return QPasswordDigestor::deriveKeyPbkdf2(QCryptographicHash::Sha256,
                                               password.toUtf8(), salt, 210000, 32);
+#endif
 }
 
 void saveAccount(const QString &user, const QString &password) {

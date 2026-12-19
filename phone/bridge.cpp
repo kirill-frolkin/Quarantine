@@ -1,5 +1,8 @@
+#include <QVariant>
 #include <QProcess>
-#include <QSet>
+#include <QTemporaryDir>
+#include <memory>
+#include <QProcessEnvironment>
 #include <QTimer>
 #include <QCoreApplication>
 #include <QFile>
@@ -9,12 +12,13 @@
 #include <QWebSocket>
 using namespace std;
 
-// Страница и передача изображения используют один порт.
+// Страница и обмен данными используют один порт.
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTcpServer http;
     QWebSocketServer web("Demo", QWebSocketServer::NonSecureMode);
     const QByteArray token = qgetenv("DEMO_TOKEN");
+    qunsetenv("DEMO_TOKEN");
     if (token.size() < 24) return 1;
     QObject::connect(&http, &QTcpServer::newConnection, [&] {
         QTcpSocket *client = http.nextPendingConnection();
@@ -37,6 +41,7 @@ int main(int argc, char **argv) {
                 web.handleConnection(client);
                 return;
             }
+            if (path != "/index.html" && path != "/app.js" && path != "/style.css") path = "/missing";
             QFile file("/viewer" + QString::fromUtf8(path));
             if (path.contains("..") || !path.startsWith('/') || !file.open(QIODevice::ReadOnly)) {
                 client->write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
@@ -46,54 +51,49 @@ int main(int argc, char **argv) {
                 if (path.endsWith(".js")) mime = "application/javascript";
                 if (path.endsWith(".css")) mime = "text/css";
                 if (path.endsWith(".svg")) mime = "image/svg+xml";
-                client->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: " + mime + "\r\n\r\n");
+                client->write("HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Type: " + mime + "\r\n\r\n");
                 client->write(file.readAll());
             }
             client->disconnectFromHost();
         });
     });
-    // Каждый браузер получает своё окно. Ограничиваем расход памяти на сервере.
-    QSet<int> busy;
+    int active = 0;
     QObject::connect(&web, &QWebSocketServer::newConnection, [&] {
         auto *browser = web.nextPendingConnection();
-        int slot = 0;
-        while (busy.contains(slot)) ++slot;
-        if (slot >= 4) {
-            browser->close(QWebSocketProtocol::CloseCodePolicyViolated, "busy");
-            browser->deleteLater();
+        QObject::connect(browser, &QWebSocket::disconnected, browser, &QObject::deleteLater);
+        auto folder = make_shared<QTemporaryDir>();
+        if (active >= 8 || !folder->isValid()) {
+            browser->close(QWebSocketProtocol::CloseCodePolicyViolated,"busy");
             return;
         }
-        busy.insert(slot);
-        int port = 5900 + slot;
+        ++active;
         auto *session = new QProcess(&app);
+        session->setWorkingDirectory(folder->path());
         session->setProcessChannelMode(QProcess::ForwardedErrorChannel);
-        auto *screen = new QTcpSocket(browser);
-        QObject::connect(browser, &QWebSocket::disconnected, session, &QProcess::terminate);
-        QObject::connect(browser, &QWebSocket::disconnected, browser, &QObject::deleteLater);
+        browser->setMaxAllowedIncomingMessageSize(16384);
+        QObject::connect(browser, &QWebSocket::disconnected, session, &QProcess::kill);
         QObject::connect(session, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
-                         &app, [session, slot, &busy] {
-            busy.remove(slot);
+                         &app, [session,folder,&active] {
+            --active;
             session->deleteLater();
         });
         QObject::connect(session, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
                          browser, [browser] { browser->close(); });
-        // x11vnc выводит PORT после запуска экрана.
-        QObject::connect(session, &QProcess::readyReadStandardOutput, screen, [=] {
+        QObject::connect(browser, &QWebSocket::textMessageReceived, session, [=](const QString &text) {
+            if (browser->property("pending").toBool() || text.contains('\n')) {
+                browser->close();
+                return;
+            }
+            browser->setProperty("pending",true);
+            session->write(text.toUtf8() + '\n');
+        });
+        QObject::connect(session, &QProcess::readyReadStandardOutput, browser, [=] {
             while (session->canReadLine()) {
-                if (session->readLine().trimmed() == "PORT=" + QByteArray::number(port))
-                    screen->connectToHost("127.0.0.1", port);
+                browser->setProperty("pending",false);
+                browser->sendTextMessage(QString::fromUtf8(session->readLine()));
             }
         });
-        QObject::connect(browser, &QWebSocket::binaryMessageReceived, screen,
-                         [screen](const QByteArray &data) { screen->write(data); });
-        QObject::connect(screen, &QTcpSocket::readyRead, browser,
-                         [=] { browser->sendBinaryMessage(screen->readAll()); });
-        QObject::connect(screen, &QTcpSocket::disconnected, browser, [browser] { browser->close(); });
-        QTimer::singleShot(20000, browser, [=] {
-            if (screen->state() != QAbstractSocket::ConnectedState) browser->close();
-        });
-        session->start("/bin/sh", {"/usr/local/bin/start-demo",
-                                   QString::number(77 + slot), QString::number(port)});
+        session->start("/usr/local/bin/session",QStringList{});
     });
     quint16 port = qEnvironmentVariable("PORT", "8080").toUShort();
     if (!port || !http.listen(QHostAddress::AnyIPv4, port)) return 1;

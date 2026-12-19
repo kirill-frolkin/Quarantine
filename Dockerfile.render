@@ -9,21 +9,23 @@ COPY processing/ processing/
 COPY interface/ interface/
 COPY tests/ tests/
 RUN make -j2 && make test
+RUN apt-get -o Acquire::Max-FutureTime=$MAX_FUTURE update && apt-get install -y --no-install-recommends libssl-dev
+COPY phone/session.cpp phone/
+RUN g++ -O2 -fPIC -std=c++17 -I.  -DMOBILE_SERVER phone/session.cpp storage/credentials.cpp build/storage/database.o build/storage/journal.o build/processing/*.o -o session -lcrypto $(pkg-config --cflags --libs Qt5Network)
+
 FROM debian:bookworm-slim AS viewer
 ARG MAX_FUTURE=10
-RUN apt-get -o Acquire::Max-FutureTime=$MAX_FUTURE update && apt-get install -y --no-install-recommends g++ pkg-config qtbase5-dev libqt5websockets5-dev && apt-get download novnc && dpkg-deb -x novnc*.deb /viewer
+RUN apt-get -o Acquire::Max-FutureTime=$MAX_FUTURE update && apt-get install -y --no-install-recommends g++ pkg-config qtbase5-dev libqt5websockets5-dev
 COPY phone/bridge.cpp .
-RUN g++ -fPIC -std=c++17 bridge.cpp -o bridge $(pkg-config --cflags --libs Qt5WebSockets)
+RUN g++ -O2 -fPIC -std=c++17 bridge.cpp -o bridge $(pkg-config --cflags --libs Qt5WebSockets)
+
 FROM debian:bookworm-slim
-USER root
 ARG MAX_FUTURE=10
-RUN apt-get -o Acquire::Max-FutureTime=$MAX_FUTURE update && apt-get install -y --no-install-recommends libqt5widgets5 libqt5gui5 fonts-dejavu-core qttranslations5-l10n xvfb x11vnc libqt5websockets5 openbox && rm -rf /var/lib/apt/lists/*
+RUN apt-get -o Acquire::Max-FutureTime=$MAX_FUTURE update && apt-get install -y --no-install-recommends libqt5websockets5 libssl3 && rm -rf /var/lib/apt/lists/*
 COPY --from=viewer /bridge /usr/local/bin/bridge
-COPY --from=viewer /viewer/usr/share/novnc/ /viewer/
-COPY phone/index.html phone/window.xml /viewer/
-COPY phone/start.sh /usr/local/bin/start-demo
-COPY --from=build /src/QuarantineDB /usr/local/bin/QuarantineDB
-ENV PORT=10000
+COPY --from=build /src/session /usr/local/bin/session
+COPY phone/index.html phone/app.js phone/style.css /viewer/
+ENV PORT=10000 TZ=Asia/Novosibirsk
 EXPOSE 10000
 USER 65534:65534
-ENTRYPOINT ["/bin/sh","/usr/local/bin/start-demo"]
+ENTRYPOINT ["/usr/local/bin/bridge"]
