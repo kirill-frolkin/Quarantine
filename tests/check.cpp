@@ -1,3 +1,4 @@
+#include "processing/scanner.h"
 #include "interface/ui.h"
 #include <cassert>
 #include <iostream>
@@ -45,10 +46,140 @@ static void checkSorting() {
     assert(selectRecords(rows, "", 1, -1, SortField::Name, true).size() == 1);
 }
 
+static void checkSamples() {
+    QTemporaryDir folder;
+    assert(folder.isValid());
+    const QStringList expected = {"Троян", "Майнер", "Не определён", "Шифровальщик",
+                                  "Червь", "Шпионское ПО", "Троян", "Не определён"};
+    assert(sampleNames.size() == expected.size());
+    for (int i = 0; i < sampleNames.size(); ++i) {
+        QFile file(folder.filePath(sampleNames[i]));
+        QByteArray text = sampleText(Sample(i));
+        assert(file.open(QIODevice::WriteOnly) && file.write(text) == text.size());
+        file.close();
+        assert(types[scanFile(file.fileName()).type] == expected[i]);
+    }
+}
+
+static void checkQuarantine() {
+    QTemporaryDir directory;
+    QString initial = QDir::currentPath();
+    assert(directory.isValid() && QDir::setCurrent(directory.path()));
+    Database db;
+    db.initialize();
+    assert(QDir().mkdir("inbox"));
+    QString path = "inbox/example.txt";
+    auto write = [](QString name, QByteArray bytes) {
+        QFile file(name);
+        assert(file.open(QIODevice::WriteOnly));
+        assert(file.write(bytes) == bytes.size());
+    };
+    QByteArray bytes = sampleText(Sample::Trojan);
+    write(path, bytes);
+    Record r = scanFile(path);
+    assert(r.type == 0 && r.risk == 2 && r.size == bytes.size());
+    assert(QFile::copy(path, "inbox/other.txt"));
+    assert(scanFile("inbox/other.txt").digest == r.digest);
+    expectError([&] { scanFile("objects.bin"); });
+    db.registerFile(r, false);
+    db.registerFile(r, false);
+    assert(db.readAll().size() == 1);
+    QString before = db.backup();
+    write(path, "changed");
+    expectError([&] { db.changeState(1, State::Quarantine); });
+    assert(QFile::exists(path));
+    write(path, bytes);
+    db.registerFile(r, true);
+    QString vault = storedPath(db.find(1));
+    assert(!QFile::exists(path) && QFile::exists(vault));
+    assert(!QFileInfo(vault).isExecutable());
+    expectError([&] { db.remove(1); });
+    expectError([&] { db.clearQuarantine(); });
+    expectError([&] { db.restore(before); });
+    QString after = db.backup();
+    db.restore(after);
+    write(vault, "changed");
+    expectError([&] { db.changeState(1, State::Active); });
+    expectError([&] { db.restore(after); });
+    write(vault, bytes);
+    write(path, "other");
+    expectError([&] { db.changeState(1, State::Active); });
+    assert(scanFile(path).digest != r.digest && QFile::exists(vault));
+    assert(QFile::remove(path));
+    db.changeState(1, State::Active);
+    checkFile(r, path);
+    assert(!QFile::exists(vault));
+    db.changeState(1, State::Quarantine);
+    expectError([&] { db.changeState(1, State::Removed); });
+    QString trash = "trash/1.bin";
+    write(trash, "occupied");
+    expectError([&] { db.changeState(1, State::Trash); });
+    checkFile(r, vault);
+    assert(QFile::remove(trash));
+    db.changeState(1, State::Trash);
+    assert(!QFile::exists(vault) && QFile::exists(trash));
+    checkFile(r, trash);
+    // Имитируем корзину старой версии.
+    assert(QFile::rename(trash, vault));
+    Database reopened;
+    reopened.initialize();
+    assert(!QFile::exists(vault) && QFile::exists(trash) && reopened.find(1).state == State::Trash);
+    expectError([&] { reopened.remove(1); });
+    expectError([&] { reopened.restore(before); });
+    expectError([&] { reopened.restore(after); });
+    reopened.restore(reopened.backup());
+    write(path, "other");
+    expectError([&] { reopened.changeState(1, State::Active); });
+    checkFile(r, trash);
+    assert(QFile::remove(path));
+    reopened.changeState(1, State::Active);
+    assert(!QFile::exists(trash));
+    checkFile(r, path);
+    expectError([&] { db.restore(after); });
+    write(path, sampleText(Sample::Document));
+    r = scanFile(path);
+    expectError([&] { db.registerFile(r, false); });
+    db.registerFile(r, true);
+    assert(db.find(2).state == State::Quarantine);
+    db.changeState(2, State::Active);
+    assert(QDir::setCurrent(initial));
+    cout << "Проверки файлов и карантина пройдены.\n";
+}
+
+static void checkDemoCopy() {
+    QTemporaryDir demo, laptop;
+    QString initial = QDir::currentPath();
+    assert(demo.isValid() && laptop.isValid() && QDir::setCurrent(demo.path()));
+    Database db;
+    db.initialize();
+    QFile original(laptop.filePath("Доклад.pdf"));
+    assert(original.open(QIODevice::WriteOnly));
+    assert(original.write("test") == 4);
+    original.close();
+    QString copy = demoCopy(original.fileName());
+    assert(copy == demoCopy(original.fileName()) && copy != original.fileName());
+    Record r = scanFile(copy);
+    db.registerFile(r, true);
+    assert(!QFile::exists(copy) && original.exists());
+    db.changeState(1, State::Active);
+    checkFile(r, copy);
+    db.changeState(1, State::Quarantine);
+    db.changeState(1, State::Trash);
+    checkFile(r, original.fileName());
+    assert(original.open(QIODevice::Append));
+    assert(original.write("!") == 1);
+    original.close();
+    assert(demoCopy(original.fileName()) != copy);
+    assert(QDir::setCurrent(initial));
+}
+
 int main(int argc, char **argv) {
     QApplication app(argc,argv);
     applyStyle();
     checkSorting();
+    checkSamples();
+    checkDemoCopy();
+    checkQuarantine();
     QTemporaryDir folder;
     assert(folder.isValid() && QDir::setCurrent(folder.path()));
     Database db;

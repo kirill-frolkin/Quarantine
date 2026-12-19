@@ -1,63 +1,12 @@
 #include "ui.h"
+#include "processing/scanner.h"
 using namespace std;
 
-bool editRecord(QWidget *parent, Database &db, Record record) {
+static void card(QWidget *parent, Record r, Database *db = nullptr) {
     QDialog dialog(parent);
-    bool adding = record.key == 0;
-    auto *layout = page(dialog, adding ? "Добавление объекта" : "Изменение объекта", 560, 425);
-    auto *form = new QFormLayout;
-    form->setVerticalSpacing(12);
-    QLineEdit name(record.name);
-    name.setPlaceholderText("Например, установщик.exe");
-    QComboBox type, risk;
-    type.addItems(types);
-    type.setCurrentIndex(record.type);
-    risk.addItems(risks);
-    risk.setCurrentIndex(record.risk);
-    QDateEdit detected(record.detected);
-    detected.setCalendarPopup(true);
-    detected.setDisplayFormat("dd.MM.yyyy");
-    detected.setMaximumDate(record.changed);
-    QPlainTextEdit note(record.note);
-    note.setMaximumHeight(95);
-    note.setPlaceholderText("До 500 символов");
-    form->addRow("Имя файла", &name);
-    form->addRow("Тип угрозы", &type);
-    form->addRow("Уровень опасности", &risk);
-    form->addRow("Дата обнаружения", &detected);
-    form->addRow("Примечание", &note);
-    layout->addLayout(form);
-    auto *actions = new QHBoxLayout;
-    auto *cancel = button("Отмена");
-    auto *save = button("Сохранить", "primary");
-    actions->addStretch();
-    actions->addWidget(cancel);
-    actions->addWidget(save);
-    layout->addLayout(actions);
-    QObject::connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
-    QObject::connect(save, &QPushButton::clicked, &dialog, [&] {
-        try {
-            record.name = name.text().trimmed();
-            record.type = type.currentIndex();
-            record.risk = risk.currentIndex();
-            record.detected = detected.date();
-            record.note = note.toPlainText().trimmed();
-            validate(record);
-            if (adding) db.add(record);
-            else if (confirm(&dialog, "Сохранить изменения объекта «" + record.name + "»?"))
-                db.edit(record);
-            else return;
-            dialog.accept();
-        } catch (const exception &e) {
-            showError(&dialog, e);
-        }
-    });
-    return dialog.exec() == QDialog::Accepted;
-}
-
-void showDetails(QWidget *parent, const Record &r) {
-    QDialog dialog(parent);
-    auto *layout = page(dialog, "Сведения об объекте", 540, 430);
+    bool checking = db != nullptr;
+    auto *layout = page(dialog, checking ? "Результат проверки" : "Сведения об объекте", 610, 455);
+    layout->addWidget(label(verdict(r), "subtitle"));
     auto *form = new QFormLayout;
     auto field = [&](QString title, QString value) {
         auto *text = label(value.isEmpty() ? "—" : value);
@@ -66,17 +15,86 @@ void showDetails(QWidget *parent, const Record &r) {
         form->addRow(label(title,"muted"), text);
     };
     field("Имя файла", r.name);
-    field("Тип угрозы", types[r.type]);
-    field("Опасность", risks[r.risk]);
-    field("Обнаружение", r.detected.toString("dd.MM.yyyy"));
-    field("Состояние", states[int(r.state)]);
-    field("Дата состояния", r.changed.toString("dd.MM.yyyy"));
-    if (r.state == State::Quarantine)
-        field("Дней в карантине", QString::number(r.changed.daysTo(QDate::currentDate())));
-    field("Примечание", r.note);
+    if (!r.digest.isEmpty()) {
+        field("Размер", QLocale().formattedDataSize(r.size));
+        QString hash = r.digest.toHex();
+        field("SHA-256", hash.left(32) + "\n" + hash.mid(32));
+    }
+    field("Тип", types[r.type]);
+    field("Риск", risks[r.risk]);
+    field("Дата", r.detected.toString("dd.MM.yyyy"));
+    if (!checking) {
+        field("Состояние", states[int(r.state)]);
+        field("Дата состояния", r.changed.toString("dd.MM.yyyy"));
+        field("Примечание", r.note);
+    }
     layout->addLayout(form);
+    layout->addStretch();
+    auto *actions = new QHBoxLayout;
+    layout->addLayout(actions);
+    if (checking) {
+        if (qEnvironmentVariableIsSet("QUARANTINE_DEMO"))
+            layout->insertWidget(1, label("Демонстрация. Все операции выполняются с временной копией.", "subtitle"));
+        layout->insertWidget(1, label("Проверены только учебные образцы. Безопасность файла не гарантируется.", "muted"));
+        auto *move = button("В карантин", "primary");
+        actions->addWidget(move);
+        QObject::connect(move, &QPushButton::clicked, &dialog, [&] {
+            QString question = qEnvironmentVariableIsSet("QUARANTINE_DEMO")
+                ? "Переместить временную копию в карантин?"
+                : "Переместить «" + r.name + "» из исходной папки в карантин?";
+            if (!confirm(&dialog, question)) return;
+            try {
+                db->registerFile(r, true);
+                dialog.accept();
+            } catch (const exception &e) { showError(&dialog, e); }
+        });
+        if (r.type != types.indexOf("Не определён")) {
+            auto *save = button("В журнал");
+            actions->addWidget(save);
+            QObject::connect(save, &QPushButton::clicked, &dialog, [&] {
+                try {
+                    db->registerFile(r, false);
+                    dialog.accept();
+                } catch (const exception &e) { showError(&dialog, e); }
+            });
+        }
+    }
+    actions->addStretch();
     auto *close = button("Закрыть");
-    layout->addWidget(close);
-    QObject::connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    actions->addWidget(close);
+    QObject::connect(close, &QPushButton::clicked, &dialog, &QDialog::reject);
     dialog.exec();
+}
+
+void showDetails(QWidget *parent, const Record &r) {
+    card(parent, r);
+}
+
+bool editRecord(QWidget *parent, Database &db, Record r) {
+    if (r.key == 0) {
+        QString folder = qEnvironmentVariableIsSet("TRAINING_ONLY") ? QDir("inbox").absolutePath() : QDir::homePath();
+        QString path = QFileDialog::getOpenFileName(parent, "Выберите файл", folder, {},
+                                                   nullptr, QFileDialog::DontResolveSymlinks);
+        if (path.isEmpty()) return false;
+        if (qEnvironmentVariableIsSet("QUARANTINE_DEMO")) path = demoCopy(path);
+        r = scanFile(path);
+        db.log(verdict(r), r.name);
+        card(parent, r, &db);
+        return true;
+    }
+    QDialog dialog(parent);
+    auto *layout = page(dialog, "Примечание", 480, 250);
+    layout->addWidget(label(r.name));
+    QPlainTextEdit note(r.note);
+    layout->addWidget(&note);
+    auto *save = button("Сохранить", "primary");
+    layout->addWidget(save);
+    QObject::connect(save, &QPushButton::clicked, &dialog, [&] {
+        try {
+            r.note = note.toPlainText().trimmed();
+            db.edit(r);
+            dialog.accept();
+        } catch (const exception &e) { showError(&dialog, e); }
+    });
+    return dialog.exec() == QDialog::Accepted;
 }

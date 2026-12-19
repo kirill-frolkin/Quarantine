@@ -2,7 +2,7 @@
 set -eu
 : "${DISPLAY:?Для запуска нужен сеанс X11 или XWayland}"
 data_dir=${1:-"$PWD/container-data"}
-mkdir -p "$data_dir"
+mkdir -p "$data_dir/inbox"
 data_dir=$(cd "$data_dir" && pwd)
 cookie=$(mktemp)
 trap 'rm -f "$cookie"' EXIT

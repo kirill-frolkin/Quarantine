@@ -14,6 +14,8 @@ int main(int argc, char **argv) {
     try {
         if (app.arguments().contains("--demo")) {
             QTemporaryDir temporary;
+            qputenv("TRAINING_ONLY", "1");
+            qputenv("QUARANTINE_DEMO", "1");
             require(temporary.isValid() && QDir::setCurrent(temporary.path()), "Не удалось открыть демонстрацию.");
             Database demo;
             runDemo(demo);

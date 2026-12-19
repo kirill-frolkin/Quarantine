@@ -3,7 +3,7 @@
 #include "storage/database.h"
 using namespace std;
 
-enum class View { Journal, Quarantine, Selection };
+enum class View { Journal, Quarantine, Selection, Trash };
 
 void applyStyle();
 QPushButton *button(QString text, QString role = "");
@@ -21,4 +21,5 @@ void showStatistics(QWidget *parent, const vector<Record> &records);
 void showBackups(QWidget *parent, Database &db);
 void showHistory(QWidget *parent);
 bool dashboard(Database &db, QString user);
+QString demoCopy(const QString &path);
 void runDemo(Database &db);

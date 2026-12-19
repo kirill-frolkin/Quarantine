@@ -11,6 +11,7 @@ struct Backup {
 class Database {
 public:
     void initialize();
+    void registerFile(Record record, bool isolate);
     vector<Record> readAll() const;
     Record find(quint64 key) const;
     void add(Record record);
@@ -27,6 +28,7 @@ public:
     void restore(const QString &file);
     bool log(const QString &action, const QString &name = {}) const;
 private:
+    void migrateTrash();
     enum class Operation { Add, Edit, Remove, Clear, Export };
     void rewrite(Operation operation, Record record = {});
 };

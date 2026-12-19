@@ -70,40 +70,54 @@ function auth(mode='register'){
 }
 function home(){
     filters={};
-    const cards=['Всего объектов','Активные','В карантине','Устранённые'];
+    const cards=['Всего объектов','Активные','В карантине','Устранённые','В корзине'];
     show(`<div class="row"><h1>Обзор</h1>${button('Выйти','logout','back')}</div>
     <p class="muted">Пользователь · ${esc(data.user)}</p>
     <div class="stats">${[data.rows.length,...data.counts].map((n,i)=>`<section><small>${cards[i]}</small><b class="c${i-1}">${n}</b></section>`).join('')}</div>
-    <div class="stack">${button('＋ Добавить объект','add','primary')}
+    <div class="stack">${button('Проверить файл','add','primary')}
     <nav class="grid">${button('Журнал угроз','list')}${button('Карантин','quarantine')}${button('Статистика','stats')}${button('Резервные копии','copies')}${button('Журнал действий','history')}${button('Смена пароля','password')}</nav></div>
     <p class="muted">Данные доступны только в этой вкладке до завершения соединения.</p>`);
 }
+function scan(){
+    show(back()+'<section class="stack"><h1>Проверка файла</h1>'+
+        '<p>Выберите учебный образец или отправьте на сервер копию текста UTF-8 до 8 КБ. Не отправляйте личные данные. Оригинал останется на телефоне.</p>'+
+        '<div class="grid">'+data.samples.map((name,i)=>button(esc(name),'sample:'+i)).join('')+'</div>'+
+        '<label>Свой файл (.txt)<input type="file" id="file" accept=".txt"></label>'+
+        button('Проверить копию','upload','primary')+'</section>');
+}
+function upload(){
+    const file=byId('file').files[0];
+    if(!file || file.size>8192){notice('Выберите файл до 8 КБ.',true);return;}
+    const reader=new FileReader();
+    reader.onload=()=>send('scan',{name:file.name,content:reader.result.split(',')[1]},result);
+    reader.onerror=()=>notice('Ошибка чтения файла.',true);
+    reader.readAsDataURL(file);
+}
+function details(r){
+    return '<p>'+esc(r.result)+' · '+r.size+' байт</p><small style="overflow-wrap:anywhere">SHA-256 · '+esc(r.hash)+'</small>';
+}
+function result(){
+    const r=data.scan;
+    show(back()+'<section class="stack"><h1>'+esc(r.name)+'</h1>'+details(r)+
+        '<p>'+data.types[r.type]+' · '+data.risks[r.risk]+'</p><p>Проверка только по учебному справочнику.</p>'+
+        button('Изолировать копию','isolateScan','primary')+(data.canSave?button('В журнал','saveScan'):'')+'</section>');
+}
 function editor(index,origin){
-    const row=data.rows[index]||{name:'',type:0,risk:1,date:data.today,note:''};
-    const adding=index===undefined;
-    show(`${back(origin)}<section><h1>${adding?'Добавление':'Изменение'} объекта</h1>
-    <form id="editor">
-    <label>Имя файла<input name="name" value="${esc(row.name)}" required maxlength="120" placeholder="Например, установщик.exe"></label>
-    <label>Тип угрозы<select name="type">${options(data.types,row.type)}</select></label>
-    <label>Уровень опасности<select name="risk">${options(data.risks,row.risk)}</select></label>
-    <label>Дата обнаружения<input name="date" type="date" max="${row.changed||data.today}" value="${row.date}" required></label>
-    <label>Примечание<textarea name="note" maxlength="500">${esc(row.note)}</textarea></label>
-    <button class="primary">Сохранить</button></form></section>`);
+    const row=data.rows[index];
+    show(back(origin)+'<section><h1>'+esc(row.name)+'</h1><form id="editor">'+
+        '<label>Примечание<textarea name="note" maxlength="500">'+esc(row.note)+'</textarea></label>'+
+        '<button class="primary">Сохранить</button></form></section>');
     byId('editor').onsubmit=e=>{
         e.preventDefault();
-        const fields=Object.fromEntries(new FormData(e.target));
-        fields.type=Number(fields.type);
-        fields.risk=Number(fields.risk);
-        if(!adding && !confirm('Сохранить изменения?'))return;
-        send(adding?'add':'edit',{...fields,index},()=>navigate(origin));
+        send('edit',{index,note:e.target.elements.note.value},()=>navigate(origin));
     };
 }
 function list(mode){
-    const quarantine=mode==='quarantine', snapshot=mode==='snapshot';
-    const title=quarantine?'Карантин':snapshot?'Список активных угроз':'Журнал угроз';
+    const trash=mode==='trash', quarantine=mode==='quarantine', snapshot=mode==='snapshot';
+    const title=trash?'Корзина':quarantine?'Карантин':snapshot?'Список активных угроз':'Журнал угроз';
     const source=snapshot?data.snapshot:data.rows;
     const f=filters[mode] ||= {name:'',type:-1,state:-1,order:0,reverse:0};
-    show(`${back(snapshot?'list':'home')}<div class="row"><h1>${title}</h1>${mode==='list'?button('Добавить','new','primary'):''}</div>
+    show(`${back(snapshot?'list':'home')}<div class="row"><h1>${title}</h1>${quarantine?button('Корзина','trash'):''}${mode==='list'?button('Проверить файл','new','primary'):''}</div>
     <section class="stack"><input type="search" aria-label="Поиск по имени файла" id="name" value="${esc(f.name)}" placeholder="Поиск по имени файла">
     <details><summary>Фильтры и сортировка</summary><div class="stack">
     <label>Тип<select id="type"><option value="-1">Все типы</option>${options(data.types,f.type)}</select></label>
@@ -113,10 +127,10 @@ function list(mode){
     ${button('Сбросить','reset:'+mode)}</div></details></section>
     <p class="muted" id="count"></p><div id="rows"></div>
     <div class="stack">${mode==='list'?button('Сформировать список активных угроз','createSnapshot')+(data.snapshot?button('Открыть сохранённый список','snapshot'):''):''}
-    ${quarantine && data.counts[1]?button('Очистить карантин','clear','danger'):''}</div>`);
+    </div>`);
     function display(){
         const rows=source.map((r,i)=>({...r,i})).filter(r=>
-            (!quarantine||r.state===1) && (f.type<0||r.type===f.type) && (f.state<0||r.state===f.state)
+            (!trash||r.state===3) && (!quarantine||r.state===1) && (f.type<0||r.type===f.type) && (f.state<0||r.state===f.state)
             && r.name.toLowerCase().includes(f.name.trim().toLowerCase()));
         const key=r=>[r.name,data.types[r.type],r.risk,r.date,r.state][f.order];
         rows.sort((a,b)=>String(key(a)).localeCompare(String(key(b)),'ru')*(f.reverse?-1:1));
@@ -126,8 +140,8 @@ function list(mode){
             return `<details><summary>${n+1}. ${esc(r.name)}<small class="c${r.state}">${data.states[r.state]} · ${data.types[r.type]} · ${data.risks[r.risk]}</small></summary>
             <p>Обнаружение · ${date(r.date)}<br>Смена состояния · ${date(r.changed)}
             ${quarantine?'<br>Дней в карантине · '+((Date.parse(data.today)-Date.parse(r.changed))/86400000):''}</p>
-            <p>${esc(r.note)}</p><div class="actions">
-            ${snapshot?'':(r.state===0?action('В карантин','isolate','primary'):r.state===1?action('Вернуть в активные','return')+action('Отметить устранённой','resolve','primary'):'')+action('Изменить','edit')+action('Удалить','remove','danger')}</div></details>`;
+            ${details(r)}<p>${esc(r.note)}</p><div class="actions">
+            ${snapshot?'':(r.state===0?action('В карантин','isolate','primary'):r.state===1?action('Восстановить копию','return')+action('В корзину','resolve','danger'):r.state===3?action('Восстановить копию','return'):'')+action('Примечание','edit')}</div></details>`;
         }).join('');
     }
     view.querySelectorAll('select,input').forEach(el=>el.oninput=()=>{f[el.id]=el.id==='name'?el.value:Number(el.value);display();});
@@ -166,10 +180,13 @@ function navigate(command){
     switch(action){
     case 'reload': location.reload();break;
     case 'home': home();break;
-    case 'add': editor(undefined,'home');break;
-    case 'new': editor(undefined,'list');break;
+    case 'add': case 'new': scan();break;
+    case 'sample': send('scan',{sample:Number(mode)},result);break;
+    case 'upload': upload();break;
+    case 'saveScan': send(action,{},()=>list('list'));break;
+    case 'isolateScan': send(action,{},()=>list('quarantine'));break;
     case 'edit': editor(index,mode);break;
-    case 'list': case 'quarantine': case 'snapshot': list(action);break;
+    case 'trash': case 'list': case 'quarantine': case 'snapshot': list(action);break;
     case 'reset': delete filters[mode];list(mode);break;
     case 'password': auth('password');break;
     case 'logout': send('logout',{},()=>auth('login'));break;
@@ -185,15 +202,9 @@ function navigate(command){
         if(!data.snapshot||confirm('Заменить сохранённый список?'))
             send('snapshot',{},()=>{delete filters.snapshot;list('snapshot');});
         break;
-    case 'clear':
-        if(confirm('Удалить все записи карантина, включая скрытые фильтром?'))send('clear',{},()=>list('quarantine'));
-        break;
-    case 'remove':
-        if(confirm('Удалить запись «'+data.rows[index].name+'»?'))send('remove',{index},()=>list(mode));
-        break;
     case 'isolate': case 'return': case 'resolve': {
-        const state={isolate:1,return:0,resolve:2}[action];
-        if(confirm('Установить состояние «'+data.states[state]+'»?'))send('move',{index,state},()=>list(mode));
+        const state={isolate:1,return:0,resolve:3}[action];
+        if(confirm(['Восстановить серверную копию?','Изолировать серверную копию?','','Переместить копию в корзину до конца сеанса?'][state]))send('move',{index,state},()=>list(mode));
         break;
     }
     }

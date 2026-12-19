@@ -40,8 +40,8 @@ bool dashboard(Database &db, QString user) {
     layout->addLayout(toolbar);
     settings->setVisible(accountExists());
     auto *counters = new QHBoxLayout;
-    QStringList titles = {"Всего объектов","Активные","В карантине","Устранённые"};
-    QStringList colors = {"#225ac3","#c32e43","#b46004","#06795d"};
+    QStringList titles = {"Всего объектов","Активные","В карантине","Устранённые","В корзине"};
+    QStringList colors = {"#225ac3","#c32e43","#b46004","#06795d","#506682"};
     vector<QLabel*> values;
     for (int i = 0; i < titles.size(); ++i) {
         auto *card = new QFrame;
@@ -60,11 +60,11 @@ bool dashboard(Database &db, QString user) {
     menu->setSpacing(12);
     layout->addLayout(menu);
     auto *journal = section("Журнал угроз","Поиск и редактирование записей",Symbol::List);
-    auto *quarantine = section("Карантин","Возврат и устранение угроз",Symbol::Lock);
+    auto *quarantine = section("Карантин","Восстановление и корзина",Symbol::Lock);
     auto *statistics = section("Статистика","Сводка по типам и состояниям",Symbol::Chart);
     auto *backups = section("Резервные копии","Сохранение и восстановление",Symbol::Backup);
     auto *history = section("Журнал действий","История изменений и входов",Symbol::History);
-    auto *add = section("Добавить объект","Регистрация новой угрозы",Symbol::Add);
+    auto *add = section("Проверить файл","Сравнение с учебными образцами",Symbol::Add);
     menu->addWidget(journal,0,0);
     menu->addWidget(quarantine,0,1);
     menu->addWidget(statistics,1,0);
@@ -77,10 +77,10 @@ bool dashboard(Database &db, QString user) {
         try {
             Summary summary = summarize(db.readAll());
             values[0]->setText(QString::number(summary.total));
-            for (int i = 0; i < 3; ++i)
+            for (int i = 0; i < int(summary.byState.size()); ++i)
                 values[i+1]->setText(QString::number(summary.byState[i]));
             notice->setText(summary.total ? "Сведения обновлены в " + QTime::currentTime().toString("HH:mm")
-                            : "В журнале пока нет записей. Нажмите «Добавить объект».");
+                            : "В журнале пока нет записей. Нажмите «Проверить файл».");
         } catch (const exception &e) { notice->setText(QString::fromUtf8(e.what())); }
     };
     auto open = [&](QPushButton *b, function<void()> task) {
@@ -99,12 +99,11 @@ bool dashboard(Database &db, QString user) {
     open(help, [&] {
         QMessageBox info(&home);
         info.setWindowTitle("Справка");
-        info.setText("Добавьте объект, затем откройте журнал угроз и выберите строку. "
-                     "Поиск работает по части имени файла.\n\n"
-                     "Кнопка «В карантин» меняет состояние записи. Сам файл остаётся на компьютере. "
-                     "В разделе «Карантин» угрозу можно вернуть в активные или отметить устранённой.\n\n"
-                     "После изменения записей сформируйте список активных угроз заново. "
-                     "Резервные копии содержат основной журнал.");
+        info.setText("Выберите «Проверить файл». Программа сравнит SHA-256 с учебным справочником. "
+                     "В карантин можно переместить и файл без совпадений.\n\n"
+                     "Из корзины можно вернуть файл. Откройте «Карантин», затем «Корзина».\n\n"
+                     "При восстановлении файл возвращается без права запуска. Для старых записей без файлов меняется только статус.\n\n"
+                     "Резервная копия содержит только журнал. При изменении состава карантина восстановление копии блокируется.");
         info.addButton("Закрыть",QMessageBox::AcceptRole);
         info.exec();
     });

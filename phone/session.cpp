@@ -1,3 +1,4 @@
+#include "processing/scanner.h"
 #include "storage/database.h"
 #include <iostream>
 using namespace std;
@@ -6,6 +7,7 @@ static QJsonArray rows(const vector<Record> &records) {
     QJsonArray result;
     for (const Record &r : records)
         result.append(QJsonObject{{"name",r.name},{"note",r.note},{"type",r.type},{"risk",r.risk},
+            {"hash",QString(r.digest.toHex())},{"size",r.size},{"result",verdict(r)},
             {"state",int(r.state)},{"date",r.detected.toString(Qt::ISODate)},{"changed",r.changed.toString(Qt::ISODate)}});
     return result;
 }
@@ -15,6 +17,41 @@ class Session {
     Database db;
     QString user;
     bool signedIn = false;
+    Record pending;
+    int uploads = 0;
+
+    Record checkUpload(const QJsonObject &request) {
+        require(uploads < 100, "Начните новый учебный сеанс.");
+        QString name = request["name"].toString();
+        QByteArray bytes;
+        if (request.contains("sample")) {
+            int number = request["sample"].toInt(-1);
+            require(number >= 0 && number < sampleNames.size(), "Выберите образец.");
+            bytes = sampleText(Sample(number));
+            name = sampleNames[number];
+        } else {
+            require(name.endsWith(".txt", Qt::CaseInsensitive) && name.size() <= 100 &&
+                    !name.contains('/') && !name.contains('\\') && !name.contains(QChar::Null),
+                    "Выберите текстовый файл с коротким именем.");
+            bytes = QByteArray::fromBase64(request["content"].toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+            require(!bytes.isEmpty() && bytes.size() <= 8192 && !bytes.contains(char(0)) &&
+                    QString::fromUtf8(bytes).toUtf8() == bytes, "Нужен текст UTF-8 до 8 КБ.");
+        }
+        ++uploads;
+        QString folder = "inbox/" + QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+        require(QDir().mkpath(folder), "Не удалось создать временную папку.");
+        QString path = folder + "/" + name;
+        for (const Record &r : db.readAll())
+            require(r.path != QDir().absoluteFilePath(path) || !storedFile(r),
+                    "Этот образец уже в карантине или корзине.");
+        if (!QFile::exists(path)) {
+            QSaveFile file(path);
+            require(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() &&
+                    file.commit(), "Не удалось сохранить копию.");
+        }
+        return scanFile(path);
+    }
+
     int attempts = 0;
     QElapsedTimer pause;
 public:
@@ -55,23 +92,25 @@ public:
             require(index >= 0 && index < int(records.size()),"Выберите запись.");
             return records[index];
         };
-        if (action == "add" || action == "edit") {
-            Record r = action == "edit" ? selected() : Record{};
-            r.name = request["name"].toString().trimmed();
+        if (action == "scan") {
+            pending = checkUpload(request);
+            db.log(verdict(pending), pending.name);
+        }
+        if (action == "saveScan" || action == "isolateScan") {
+            require(!pending.digest.isEmpty(), "Сначала проверьте файл.");
+            db.registerFile(pending, action == "isolateScan");
+            pending = Record{};
+        }
+        if (action == "edit") {
+            Record r = selected();
             r.note = request["note"].toString().trimmed();
-            r.detected = QDate::fromString(request["date"].toString(),Qt::ISODate);
-            r.type = request["type"].toInt(-1);
-            r.risk = request["risk"].toInt(-1);
-            if (action == "edit") db.edit(r);
-            else { require(records.size()<300,"В учебном сеансе доступно 300 записей."); db.add(r); }
+            db.edit(r);
         }
         if (action == "move") {
             int state = request["state"].toInt(-1);
             require(state>=0 && state<states.size(),"Проверьте состояние.");
             db.changeState(selected().key,State(state));
         }
-        if (action == "remove") db.remove(selected().key);
-        if (action == "clear") db.clearQuarantine();
         if (action == "snapshot") db.exportActive();
         if (action == "backup" || action == "restore") {
             auto copies = db.copies();
@@ -96,7 +135,12 @@ public:
             {"copies",copies},{"events",QString::fromUtf8(log.readAll())},{"today",QDate::currentDate().toString(Qt::ISODate)},
             {"types",QJsonArray::fromStringList(types)},{"risks",QJsonArray::fromStringList(risks)},
             {"states",QJsonArray::fromStringList(states)}};
+        result["samples"] = QJsonArray::fromStringList(sampleNames);
         if (QFile::exists("active.bin")) result["snapshot"] = rows(db.readActive());
+        if (action == "scan") {
+            result["scan"] = rows({pending}).first();
+            result["canSave"] = pending.type != types.indexOf("Не определён");
+        }
         return result;
     }
 };

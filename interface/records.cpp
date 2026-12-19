@@ -5,8 +5,9 @@ void showRecords(QWidget *parent, Database &db, View view) {
     QDialog window(parent);
     bool journal = view == View::Journal;
     bool quarantine = view == View::Quarantine;
+    bool trash = view == View::Trash;
     bool snapshot = view == View::Selection;
-    QString title = journal ? "Журнал угроз" : quarantine ? "Карантин" : "Список активных угроз";
+    QString title = trash ? "Корзина" : journal ? "Журнал угроз" : quarantine ? "Карантин" : "Список активных угроз";
     auto *layout = page(window, title, 1030, 615);
     if (snapshot)
         layout->addWidget(label("Сохранённая выборка. Для обновления сформируйте список заново.", "muted"));
@@ -38,30 +39,36 @@ void showRecords(QWidget *parent, Database &db, View view) {
     layout->addWidget(status);
     auto *actions = new QHBoxLayout;
     layout->addLayout(actions);
-    auto *add = button("Добавить", "primary");
+    auto *add = button("Проверить файл", "primary");
     auto *details = button("Подробнее");
-    auto *edit = button("Изменить");
+    auto *edit = button("Примечание");
     auto *remove = button("Удалить", "danger");
     auto *move = button("В карантин");
-    auto *active = button("Вернуть в активные");
-    auto *resolve = button("Отметить устранённой", "primary");
-    auto *clear = button("Очистить карантин", "danger");
+    auto *active = button("Восстановить");
+    auto *resolve = button("В корзину", "danger");
     auto *close = button("Закрыть");
-    for (auto *b : {add, details, edit, move, remove, active, resolve, clear})
+    auto *bin = button("Корзина");
+    bin->setVisible(quarantine);
+    for (auto *b : {add, details, edit, move, remove, active, resolve, bin})
         actions->addWidget(b);
     actions->addStretch();
     actions->addWidget(close);
     for (auto *b : {add, edit, move, remove}) b->setVisible(journal);
-    for (auto *b : {active, resolve, clear}) b->setVisible(quarantine);
+    for (auto *b : {active, resolve}) b->setVisible(quarantine);
+    active->setVisible(quarantine || trash);
     vector<Record> all, visible;
     auto updateButtons = [&] {
         int row = grid->currentRow();
         bool selected = row >= 0 && row < int(visible.size());
         for (auto *b : {details, edit, remove, active, resolve}) b->setEnabled(selected);
         move->setEnabled(selected && visible[row].state == State::Active);
+        bool legacy = selected && visible[row].digest.isEmpty();
+        remove->setVisible(journal && legacy);
+        active->setText(legacy ? "Вернуть в активные" : "Восстановить");
+        resolve->setText(legacy ? "Отметить устранённой" : "В корзину");
     };
     auto display = [&] {
-        int filter = quarantine ? int(State::Quarantine) : state.currentIndex() - 1;
+        int filter = trash ? int(State::Trash) : quarantine ? int(State::Quarantine) : state.currentIndex() - 1;
         visible = selectRecords(all, search.text(), type.currentIndex()-1, filter,
                                 SortField(sort.currentIndex()), order.currentIndex() == 0);
         QSignalBlocker block(grid);
@@ -74,7 +81,7 @@ void showRecords(QWidget *parent, Database &db, View view) {
             if (quarantine) row << r.changed.toString("dd.MM.yyyy")
                                 << QString::number(r.changed.daysTo(QDate::currentDate()));
             fillRow(grid, i, row);
-            static const QColor colors[] = {"#be3040","#a45106","#087354"};
+            static const QColor colors[] = {"#be3040","#a45106","#087354","#506682"};
             grid->item(i,5)->setForeground(colors[int(r.state)]);
         }
         status->setText(visible.empty() ? "Нет объектов для отображения" :
@@ -83,7 +90,6 @@ void showRecords(QWidget *parent, Database &db, View view) {
     };
     auto reload = [&] {
         all = snapshot ? db.readActive() : db.readAll();
-        clear->setEnabled(summarize(all).byState[1] > 0);
         display();
     };
     reload();
@@ -103,12 +109,13 @@ void showRecords(QWidget *parent, Database &db, View view) {
         });
     };
     auto selected = [&] { return visible.at(grid->currentRow()); };
+    action(bin, [&] { showRecords(&window, db, View::Trash); reload(); });
     action(details, [&] { showDetails(&window, selected()); });
     action(add, [&] {
         if (editRecord(&window,db)) {
             reset->click();
             reload();
-            status->setText("Объект добавлен");
+            status->setText("Проверка завершена");
         }
     });
     action(edit, [&] { if (editRecord(&window,db,selected())) reload(); });
@@ -122,7 +129,16 @@ void showRecords(QWidget *parent, Database &db, View view) {
     });
     auto transition = [&](State next) {
         auto r = selected();
-        if (confirm(&window,"Установить состояние «"+states[int(next)]+"» для «"+r.name+"»?")) {
+        QString question = "Изменить состояние старой записи без файла?";
+        if (!r.digest.isEmpty()) {
+            switch (next) {
+                case State::Quarantine: question = "Переместить файл в карантин?"; break;
+                case State::Active: question = "Вернуть файл без права запуска в исходную папку?"; break;
+                case State::Trash: question = "Переместить в корзину программы? Файл можно будет восстановить."; break;
+                case State::Removed: return;
+            }
+        }
+        if (confirm(&window, r.name + "\n" + question)) {
             db.changeState(r.key, next);
             reload();
             status->setText("Состояние изменено");
@@ -130,13 +146,7 @@ void showRecords(QWidget *parent, Database &db, View view) {
     };
     action(move, [&] { transition(State::Quarantine); });
     action(active, [&] { transition(State::Active); });
-    action(resolve, [&] { transition(State::Removed); });
-    action(clear, [&] {
-        if (confirm(&window, "Удалить все записи карантина, включая скрытые фильтром?")) {
-            db.clearQuarantine();
-            reload();
-        }
-    });
+    action(resolve, [&] { transition(selected().digest.isEmpty() ? State::Removed : State::Trash); });
     if (journal) {
         auto *bottom = new QHBoxLayout;
         layout->addLayout(bottom);

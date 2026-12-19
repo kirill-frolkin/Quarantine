@@ -1,3 +1,4 @@
+#include "processing/scanner.h"
 #include "database.h"
 using namespace std;
 
@@ -6,26 +7,26 @@ static const QString selection = "active.bin";
 
 // Счётчик хранится в заголовке вместе с записями. Удаление его не уменьшает.
 static void writeHeader(QDataStream &out, quint64 lastKey) {
-    out << quint32(0x51444232) << lastKey;
+    out << quint32(0x51444233) << lastKey;
 }
 
 static void writeRecord(QDataStream &out, const Record &r) {
     out << r.key << r.name << r.path << r.note << r.type << r.risk
-        << quint32(r.state) << r.detected << r.changed;
+        << quint32(r.state) << r.detected << r.changed << r.digest << r.size;
 }
 
 class Reader {
     QFile file;
     QDataStream stream;
+    quint32 format = 0;
     quint64 previous = 0;
 public:
     quint64 lastKey = 0;
     explicit Reader(const QString &path, int offset = 0) : file(path), stream(&file) {
         require(file.open(QIODevice::ReadOnly), "Не удалось открыть данные для чтения.");
         require(file.seek(offset), "Ошибка чтения заголовка.");
-        quint32 format = 0;
         stream >> format >> lastKey;
-        require(stream.status() == QDataStream::Ok && format == 0x51444232,
+        require(stream.status() == QDataStream::Ok && (format == 0x51444232 || format == 0x51444233),
                 "Повреждён заголовок файла.");
     }
     bool next(Record &r) {
@@ -36,6 +37,8 @@ public:
         quint32 state = 0;
         stream >> r.key >> r.name >> r.path >> r.note >> r.type >> r.risk
                >> state >> r.detected >> r.changed;
+        if (format == 0x51444233) stream >> r.digest >> r.size;
+        require(r.digest.isEmpty() || (r.digest.size() == 32 && r.size >= 0), "Повреждены сведения о файле.");
         require(stream.status() == QDataStream::Ok && r.key > previous && r.key <= lastKey,
                 "Файл содержит повреждённую запись.");
         previous = r.key;
@@ -46,7 +49,10 @@ public:
 };
 
 void Database::initialize() {
-    if (QFile::exists(base)) return;
+    if (QFile::exists(base)) {
+        migrateTrash();
+        return;
+    }
     QSaveFile file(base);
     require(file.open(QIODevice::WriteOnly), "Не удалось создать журнал.");
     QDataStream out(&file);
@@ -95,7 +101,10 @@ void Database::rewrite(Operation operation, Record record) {
     bool found = false;
     while (reader.next(current)) {
         if (operation == Operation::Export && current.state != State::Active) continue;
-        if (operation == Operation::Clear && current.state == State::Quarantine) continue;
+        if (operation == Operation::Clear && current.state == State::Quarantine) {
+            require(current.digest.isEmpty(), "Удаляйте файлы карантина по одному.");
+            continue;
+        }
         if (current.key == record.key) {
             found = true;
             if (operation == Operation::Remove) continue;
@@ -121,25 +130,15 @@ void Database::edit(const Record &record) {
     Record original = find(record.key);
     require(original.state == record.state && original.changed == record.changed,
             "Состояние можно изменить через меню действий.");
-    validate(record);
-    rewrite(Operation::Edit, record);
+    original.note = record.note;
+    validate(original);
+    rewrite(Operation::Edit, original);
     log("Изменение", record.name);
-}
-
-void Database::changeState(quint64 key, State next) {
-    Record r = find(key);
-    require(r.state != next && r.state != State::Removed &&
-            (r.state == State::Quarantine || next == State::Quarantine),
-            "Такой переход недоступен.");
-    r.state = next;
-    r.changed = QDate::currentDate();
-    validate(r);
-    rewrite(Operation::Edit, r);
-    log("Новое состояние: " + states[int(next)], r.name);
 }
 
 void Database::remove(quint64 key) {
     auto r = find(key);
+    require(r.digest.isEmpty(), "Записи проверенных файлов сохраняются в журнале.");
     rewrite(Operation::Remove, r);
     log("Удаление", r.name);
 }
@@ -216,12 +215,28 @@ void Database::restore(const QString &file) {
     quint32 format;
     quint64 saved;
     header >> format >> saved;
-    require(format == 0x51444232, "Неизвестный формат копии.");
+    require(format == 0x51444232 || format == 0x51444233, "Неизвестный формат копии.");
+    // Копия содержит только журнал. Нельзя потерять связь с изолированным файлом.
+    Reader copy(file, 32);
+    Record savedRecord;
+    auto records = readAll();
+    int remaining = 0;
+    for (const Record &r : records)
+        if (storedFile(r)) ++remaining;
+    while (copy.next(savedRecord)) {
+        if (!storedFile(savedRecord)) continue;
+        Record r = find(savedRecord.key);
+        require(r.state == savedRecord.state && r.digest == savedRecord.digest && r.path == savedRecord.path,
+                "Состав карантина или корзины изменился.");
+        checkFile(r, storedPath(r));
+        --remaining;
+    }
+    require(remaining == 0, "Копия не содержит все файлы карантина и корзины.");
     backup();
     QSaveFile output(base);
     require(output.open(QIODevice::WriteOnly), "Каталог недоступен для записи.");
     QDataStream out(&output);
-    writeHeader(out, max(saved, current.lastKey));
+    out << format << max(saved, current.lastKey);
     require(output.write(bytes.constData() + 12, bytes.size() - 12) == bytes.size() - 12 &&
             output.commit(), "Не удалось восстановить журнал.");
     log("Восстановление журнала из копии");
