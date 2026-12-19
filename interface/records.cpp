@@ -49,17 +49,11 @@ void showRecords(QWidget *parent, Database &db, View view) {
     auto *close = button("Закрыть");
     for (auto *b : {add, details, edit, move, remove, active, resolve, clear})
         actions->addWidget(b);
-    auto *exportButton = button("Экспорт");
-    exportButton->setVisible(!qEnvironmentVariableIsSet("REMOTE_DEMO"));
-    actions->addWidget(exportButton);
     actions->addStretch();
     actions->addWidget(close);
     for (auto *b : {add, edit, move, remove}) b->setVisible(journal);
     for (auto *b : {active, resolve, clear}) b->setVisible(quarantine);
     vector<Record> all, visible;
-    QObject::connect(exportButton, &QPushButton::clicked, &window, [&] {
-        saveTable(&window, visible, false);
-    });
     auto updateButtons = [&] {
         int row = grid->currentRow();
         bool selected = row >= 0 && row < int(visible.size());

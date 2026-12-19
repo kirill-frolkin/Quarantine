@@ -1,19 +1,35 @@
 #!/bin/sh
 set -eu
-: "${DEMO_TOKEN:?Set DEMO_TOKEN (at least 24 characters)}"
-[ "${#DEMO_TOKEN}" -ge 24 ] || exit 1
-export DISPLAY=:77 HOME=/tmp XDG_RUNTIME_DIR=/tmp/runtime LIBGL_ALWAYS_SOFTWARE=1
-mkdir -m 700 "$XDG_RUNTIME_DIR"
-Xvfb :77 -screen 0 1100x720x24 -nolisten tcp -ac &
-sleep 1
-openbox --config-file /viewer/window.xml &
-x11vnc -display :77 -localhost -forever -shared -nopw -rfbport 5900 -noxdamage -quiet -nosel -noclipboard &
-sleep 1
-bridge &
-server=$!
+if [ "$#" -eq 0 ]; then
+    : "${DEMO_TOKEN:?Set DEMO_TOKEN (at least 24 characters)}"
+    exec bridge
+fi
+
+# Отдельные экран и каталог для одного подключения с телефона.
 unset DEMO_TOKEN
-export REMOTE_DEMO=1
-while kill -0 "$server" 2>/dev/null; do
-    QuarantineDB --demo
-done
-exit 1
+umask 077
+work=$(mktemp -d)
+export DISPLAY=":$1" HOME="$work" XDG_RUNTIME_DIR="$work" LIBGL_ALWAYS_SOFTWARE=1
+export QUARANTINE_DATA="$work/data"
+cleanup() {
+    trap - EXIT INT TERM
+    # После разрыва связи x11vnc иногда зависает при закрытии экрана.
+    if [ -n "${vnc:-}" ]; then kill -KILL "$vnc" 2>/dev/null || true; fi
+    for pid in ${app:-} ${wm:-} ${display:-}; do
+        kill "$pid" 2>/dev/null || true
+    done
+    wait || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+Xvfb "$DISPLAY" -screen 0 1100x720x24 -nolisten tcp -ac &
+display=$!
+sleep 1
+openbox --config-file /viewer/window.xml >&2 &
+wm=$!
+x11vnc -display "$DISPLAY" -localhost -once -nopw -rfbport "$2" -noxdamage -quiet -nosel -noclipboard &
+vnc=$!
+QuarantineDB >&2 &
+app=$!
+wait "$app"

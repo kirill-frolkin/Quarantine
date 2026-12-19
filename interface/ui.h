@@ -22,5 +22,3 @@ void showBackups(QWidget *parent, Database &db);
 void showHistory(QWidget *parent);
 bool dashboard(Database &db, QString user);
 void runDemo(Database &db);
-void writeCsv(const QString &path, const vector<Record> &rows, bool statistics);
-void saveTable(QWidget *parent, const vector<Record> &rows, bool statistics);

@@ -4,12 +4,11 @@ using namespace std;
 bool editRecord(QWidget *parent, Database &db, Record record) {
     QDialog dialog(parent);
     bool adding = record.key == 0;
-    auto *layout = page(dialog, adding ? "Добавление объекта" : "Изменение объекта", 560, 470);
+    auto *layout = page(dialog, adding ? "Добавление объекта" : "Изменение объекта", 560, 425);
     auto *form = new QFormLayout;
     form->setVerticalSpacing(12);
-    QLineEdit name(record.name), path(record.path);
+    QLineEdit name(record.name);
     name.setPlaceholderText("Например, установщик.exe");
-    path.setPlaceholderText("Каталог на компьютере");
     QComboBox type, risk;
     type.addItems(types);
     type.setCurrentIndex(record.type);
@@ -23,7 +22,6 @@ bool editRecord(QWidget *parent, Database &db, Record record) {
     note.setMaximumHeight(95);
     note.setPlaceholderText("До 500 символов");
     form->addRow("Имя файла", &name);
-    form->addRow("Путь к файлу", &path);
     form->addRow("Тип угрозы", &type);
     form->addRow("Уровень опасности", &risk);
     form->addRow("Дата обнаружения", &detected);
@@ -40,7 +38,6 @@ bool editRecord(QWidget *parent, Database &db, Record record) {
     QObject::connect(save, &QPushButton::clicked, &dialog, [&] {
         try {
             record.name = name.text().trimmed();
-            record.path = path.text().trimmed();
             record.type = type.currentIndex();
             record.risk = risk.currentIndex();
             record.detected = detected.date();
@@ -69,7 +66,6 @@ void showDetails(QWidget *parent, const Record &r) {
         form->addRow(label(title,"muted"), text);
     };
     field("Имя файла", r.name);
-    field("Путь", r.path);
     field("Тип угрозы", types[r.type]);
     field("Опасность", risks[r.risk]);
     field("Обнаружение", r.detected.toString("dd.MM.yyyy"));

@@ -1,3 +1,6 @@
+#include <QProcess>
+#include <QSet>
+#include <QTimer>
 #include <QCoreApplication>
 #include <QFile>
 #include <QTcpServer>
@@ -49,16 +52,48 @@ int main(int argc, char **argv) {
             client->disconnectFromHost();
         });
     });
+    // Каждый браузер получает своё окно. Ограничиваем расход памяти на сервере.
+    QSet<int> busy;
     QObject::connect(&web, &QWebSocketServer::newConnection, [&] {
         auto *browser = web.nextPendingConnection();
+        int slot = 0;
+        while (busy.contains(slot)) ++slot;
+        if (slot >= 4) {
+            browser->close(QWebSocketProtocol::CloseCodePolicyViolated, "busy");
+            browser->deleteLater();
+            return;
+        }
+        busy.insert(slot);
+        int port = 5900 + slot;
+        auto *session = new QProcess(&app);
+        session->setProcessChannelMode(QProcess::ForwardedErrorChannel);
         auto *screen = new QTcpSocket(browser);
+        QObject::connect(browser, &QWebSocket::disconnected, session, &QProcess::terminate);
         QObject::connect(browser, &QWebSocket::disconnected, browser, &QObject::deleteLater);
+        QObject::connect(session, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
+                         &app, [session, slot, &busy] {
+            busy.remove(slot);
+            session->deleteLater();
+        });
+        QObject::connect(session, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
+                         browser, [browser] { browser->close(); });
+        // x11vnc выводит PORT после запуска экрана.
+        QObject::connect(session, &QProcess::readyReadStandardOutput, screen, [=] {
+            while (session->canReadLine()) {
+                if (session->readLine().trimmed() == "PORT=" + QByteArray::number(port))
+                    screen->connectToHost("127.0.0.1", port);
+            }
+        });
         QObject::connect(browser, &QWebSocket::binaryMessageReceived, screen,
                          [screen](const QByteArray &data) { screen->write(data); });
         QObject::connect(screen, &QTcpSocket::readyRead, browser,
                          [=] { browser->sendBinaryMessage(screen->readAll()); });
         QObject::connect(screen, &QTcpSocket::disconnected, browser, [browser] { browser->close(); });
-        screen->connectToHost("127.0.0.1", 5900);
+        QTimer::singleShot(20000, browser, [=] {
+            if (screen->state() != QAbstractSocket::ConnectedState) browser->close();
+        });
+        session->start("/bin/sh", {"/usr/local/bin/start-demo",
+                                   QString::number(77 + slot), QString::number(port)});
     });
     quint16 port = qEnvironmentVariable("PORT", "8080").toUShort();
     if (!port || !http.listen(QHostAddress::AnyIPv4, port)) return 1;

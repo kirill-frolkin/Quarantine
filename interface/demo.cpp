@@ -9,7 +9,6 @@ void runDemo(Database &db) {
     for (int i = 0; i < names.size(); ++i) {
         Record r;
         r.name = names[i];
-        r.path = "/Загрузки/";
         r.type = i % types.size();
         r.risk = (i + 2) % risks.size();
         r.detected = QDate::currentDate().addDays(-i-1);

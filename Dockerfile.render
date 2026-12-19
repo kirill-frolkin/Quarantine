@@ -2,7 +2,12 @@ FROM debian:bookworm-slim AS build
 ARG MAX_FUTURE=10
 RUN apt-get -o Acquire::Max-FutureTime=$MAX_FUTURE update && apt-get install -y --no-install-recommends g++ make pkg-config qtbase5-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-COPY . .
+COPY main.cpp Makefile ./
+COPY models/ models/
+COPY storage/ storage/
+COPY processing/ processing/
+COPY interface/ interface/
+COPY tests/ tests/
 RUN make -j2 && make test
 FROM debian:bookworm-slim AS viewer
 ARG MAX_FUTURE=10

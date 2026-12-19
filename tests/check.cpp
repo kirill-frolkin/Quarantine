@@ -89,14 +89,6 @@ int main(int argc, char **argv) {
     reopened.initialize();
     assert(reopened.find(6).state==State::Quarantine);
     assert(reopened.readAll().size()==4);
-    writeCsv("list.csv",filtered,false);
-    QFile list("list.csv");
-    assert(list.open(QIODevice::ReadOnly));
-    QByteArray table = list.readAll();
-    assert(table.count('\n')==2 && table.contains("1;\"Альфа\";"));
-    writeCsv("summary.csv",reopened.readAll(),true);
-    QFile summary("summary.csv");
-    assert(summary.open(QIODevice::ReadOnly) && summary.readAll().contains("Всего;4\n"));
     assert(QFile::rename("events.log","saved.log"));
     assert(QDir().mkdir("events.log"));
     bool warning = false;

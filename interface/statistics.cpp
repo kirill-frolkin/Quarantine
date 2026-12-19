@@ -39,12 +39,6 @@ void showStatistics(QWidget *parent, const vector<Record> &records) {
     layout->addWidget(new Chart(types, summary.byType, QColor("#326bd5")));
     layout->addWidget(label("По состоянию", "subtitle"));
     layout->addWidget(new Chart(states, summary.byState, QColor("#118579")));
-    auto *save = button("Сохранить сводку", "primary");
-    save->setVisible(!qEnvironmentVariableIsSet("REMOTE_DEMO"));
-    layout->addWidget(save);
-    QObject::connect(save, &QPushButton::clicked, &dialog, [&] {
-        saveTable(&dialog, records, true);
-    });
     auto *close = button("Закрыть");
     layout->addWidget(close);
     QObject::connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
