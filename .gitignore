@@ -1,0 +1,15 @@
+/build/
+/QuarantineDB
+/data/
+/container-data/
+/.demo-key
+/Телефон.png
+
+/Интернет.png
+/.internet-url
+/.phone-session/
+
+/.render-key
+/Render-QR.png
+/.env*
+/*.csv

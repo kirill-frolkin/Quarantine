@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Менеджер карантина</title>
+<style>
+body{margin:0;background:#e6edf5;color:#182f4b;font:15px system-ui;display:flex;flex-direction:column;height:100dvh}
+header{padding:9px 14px;display:flex;gap:14px;align-items:center;background:white}
+#screen{flex:1;min-height:0}button,input{padding:8px;background:#eff5ff;color:#154fab;border:0;border-radius:7px;font:inherit}
+input{width:135px}#status{flex:1}form{display:flex;gap:5px}
+@media(max-width:650px){header{flex-wrap:wrap;font-size:13px}#status{min-width:170px}}
+</style>
+<header><span id="status">Подключение к программе…</span>
+<form><input aria-label="Текст для ввода" placeholder="Текст для ввода" autocomplete="off"><button>Ввести</button></form>
+<button id="zoom">Увеличить</button></header>
+<div id="screen"></div>
+<script type="module">
+import RFB from './core/rfb.js';
+const status = document.querySelector('#status');
+const screen = document.querySelector('#screen');
+if (!location.hash.slice(1)) {
+    status.textContent = "Для входа откройте полную ссылку или отсканируйте QR-код.";
+    document.querySelector("form").hidden = true;
+    document.querySelector("#zoom").hidden = true;
+} else {
+const rfb = new RFB(screen,(location.protocol==='https:'?'wss://':'ws://')+location.host+'/'+location.hash.slice(1));
+rfb.scaleViewport = true;
+rfb.background = '#e6edf5';
+rfb.addEventListener('connect',()=>{ status.textContent='Демонстрация · временные данные'; });
+rfb.addEventListener('disconnect',()=>{ status.textContent='Связь прервана. Обновите страницу.'; });
+document.querySelector('#zoom').onclick = event=>{
+    rfb.scaleViewport = !rfb.scaleViewport;
+    rfb.clipViewport = !rfb.scaleViewport;
+    rfb.dragViewport = !rfb.scaleViewport;
+    event.target.textContent = rfb.scaleViewport ? 'Увеличить' : 'Вписать';
+};
+document.querySelector('form').onsubmit = event=>{
+    event.preventDefault();
+    const field = document.querySelector('input');
+    for (const char of field.value) {
+        const point = char.codePointAt(0);
+        rfb.sendKey(point < 256 ? point : point + 0x01000000);
+    }
+    field.value='';
+    field.blur();
+};
+}
+</script></html>

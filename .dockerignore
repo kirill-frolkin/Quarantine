@@ -1,0 +1,11 @@
+*
+!main.cpp
+!Makefile
+!models/
+!processing/
+!storage/
+!interface/
+!tests/
+tests/*
+!tests/*.cpp
+!phone/

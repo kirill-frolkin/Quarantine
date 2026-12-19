@@ -1,0 +1,9 @@
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+ <focus><focusNew>yes</focusNew></focus>
+ <placement><policy>Smart</policy><center>yes</center></placement>
+ <theme><name>Clearlooks</name><titleLayout>C</titleLayout></theme>
+ <keyboard/><mouse>
+  <context name="Close"><mousebind button="Left" action="Click"><action name="Close"/></mousebind></context>
+  <context name="Titlebar"><mousebind button="Left" action="Drag"><action name="Move"/></mousebind></context>
+ </mouse>
+</openbox_config>
