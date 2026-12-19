@@ -5,6 +5,19 @@ const token = location.hash.slice(1);
 const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
 let socket, data, busy = false, finish;
 let filters = {};
+let timer, nextQuery;
+function requestView(action, fields, render){
+    const run=()=>send(action,fields,render);
+    if(busy)nextQuery=run;
+    else run();
+}
+function onFilterChange(display){
+    view.querySelectorAll('select,input').forEach(el=>el.oninput=()=>{
+        clearTimeout(timer);
+        if(el.type==='search')timer=setTimeout(display,180);
+        else display();
+    });
+}
 const byId = id => document.getElementById(id);
 const esc = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const date = value => value.split('-').reverse().join('.');
@@ -16,6 +29,8 @@ function notice(text='',error=false){
     message.textContent = text;
 }
 function show(html){
+    clearTimeout(timer);
+    nextQuery=null;
     notice();
     view.innerHTML = html;
     window.scrollTo(0,0);
@@ -32,9 +47,17 @@ function connect(){
     socket.onmessage = event=>{
         const result = JSON.parse(event.data);
         busy=false;
-        view.querySelectorAll('button').forEach(b=>b.disabled=false);
+        view.querySelectorAll('button,input,select').forEach(b=>b.disabled=false);
+        if(nextQuery){
+            const run=nextQuery;
+            nextQuery=null;
+            run();
+            return;
+        }
+        notice();
         if(result.error){notice(result.error,true);return;}
-        data=result;
+        if(result.visible || result.events)Object.assign(data,result);
+        else data=result;
         finish();
     };
 }
@@ -42,6 +65,9 @@ function send(action,fields,done=home){
     if(busy)return;
     if(socket?.readyState!==WebSocket.OPEN){notice('Ожидаем подключения к серверу…');return;}
     busy=true;
+    clearTimeout(timer);
+    if(action!=='list' && action!=='history')
+        view.querySelectorAll('input,select').forEach(el=>el.disabled=true);
     finish=done;
     view.querySelectorAll('button').forEach(b=>b.disabled=true);
     notice(action==='register'?'Создаём учётную запись…':'Выполняем запрос…');
@@ -73,7 +99,7 @@ function home(){
     const cards=['Всего объектов','Активные','В карантине','Устранённые','В корзине'];
     show(`<div class="row"><h1>Обзор</h1>${button('Выйти','logout','back')}</div>
     <p class="muted">Пользователь · ${esc(data.user)}</p>
-    <div class="stats">${[data.rows.length,...data.counts].map((n,i)=>`<section><small>${cards[i]}</small><b class="c${i-1}">${n}</b></section>`).join('')}</div>
+    <div class="stats">${[data.total,...data.counts].map((n,i)=>`<section><small>${cards[i]}</small><b class="c${i-1}">${n}</b></section>`).join('')}</div>
     <div class="stack">${button('Проверить файл','add','primary')}
     <nav class="grid">${button('Журнал угроз','list')}${button('Карантин','quarantine')}${button('Статистика','stats')}${button('Резервные копии','copies')}${button('Журнал действий','history')}${button('Смена пароля','password')}</nav></div>
     <p class="muted">Данные доступны только в этой вкладке до завершения соединения.</p>`);
@@ -103,19 +129,18 @@ function result(){
         button('Изолировать копию','isolateScan','primary')+(data.canSave?button('В журнал','saveScan'):'')+'</section>');
 }
 function editor(index,origin){
-    const row=data.rows[index];
+    const row=data.visible[index];
     show(back(origin)+'<section><h1>'+esc(row.name)+'</h1><form id="editor">'+
         '<label>Примечание<textarea name="note" maxlength="500">'+esc(row.note)+'</textarea></label>'+
         '<button class="primary">Сохранить</button></form></section>');
     byId('editor').onsubmit=e=>{
         e.preventDefault();
-        send('edit',{index,note:e.target.elements.note.value},()=>navigate(origin));
+        send('edit',{index:row.index,note:e.target.elements.note.value},()=>navigate(origin));
     };
 }
 function list(mode){
     const trash=mode==='trash', quarantine=mode==='quarantine', snapshot=mode==='snapshot';
     const title=trash?'Корзина':quarantine?'Карантин':snapshot?'Список активных угроз':'Журнал угроз';
-    const source=snapshot?data.snapshot:data.rows;
     const f=filters[mode] ||= {name:'',type:-1,state:-1,order:0,reverse:0};
     show(`${back(snapshot?'list':'home')}<div class="row"><h1>${title}</h1>${quarantine?button('Корзина','trash'):''}${mode==='list'?button('Проверить файл','new','primary'):''}</div>
     <section class="stack"><input type="search" aria-label="Поиск по имени файла" id="name" value="${esc(f.name)}" placeholder="Поиск по имени файла">
@@ -129,49 +154,59 @@ function list(mode){
     <div class="stack">${mode==='list'?button('Сформировать список активных угроз','createSnapshot')+(data.snapshot?button('Открыть сохранённый список','snapshot'):''):''}
     </div>`);
     function display(){
-        const rows=source.map((r,i)=>({...r,i})).filter(r=>
-            (!trash||r.state===3) && (!quarantine||r.state===1) && (f.type<0||r.type===f.type) && (f.state<0||r.state===f.state)
-            && r.name.toLowerCase().includes(f.name.trim().toLowerCase()));
-        const key=r=>[r.name,data.types[r.type],r.risk,r.date,r.state][f.order];
-        rows.sort((a,b)=>String(key(a)).localeCompare(String(key(b)),'ru')*(f.reverse?-1:1));
+        f.name=byId('name').value;
+        f.type=Number(byId('type').value);
+        f.state=Number(byId('state')?.value ?? -1);
+        f.order=Number(byId('order').value);
+        f.reverse=Number(byId('reverse').value);
+        requestView('list',{mode,...f},render);
+    }
+    function render(){
+        const rows=data.visible;
         byId('count').textContent=rows.length?'Показано объектов: '+rows.length:'Нет объектов для отображения';
         byId('rows').innerHTML=rows.map((r,n)=>{
-            const action=(title,command,style)=>button(title,command+':'+mode+':'+r.i,style);
+            const action=(title,command,style)=>button(title,command+':'+mode+':'+n,style);
             return `<details><summary>${n+1}. ${esc(r.name)}<small class="c${r.state}">${data.states[r.state]} · ${data.types[r.type]} · ${data.risks[r.risk]}</small></summary>
             <p>Обнаружение · ${date(r.date)}<br>Смена состояния · ${date(r.changed)}
-            ${quarantine?'<br>Дней в карантине · '+((Date.parse(data.today)-Date.parse(r.changed))/86400000):''}</p>
+            ${quarantine?'<br>Дней в карантине · '+r.days:''}</p>
             ${details(r)}<p>${esc(r.note)}</p><div class="actions">
             ${snapshot?'':(r.state===0?action('В карантин','isolate','primary'):r.state===1?action('Восстановить копию','return')+action('В корзину','resolve','danger'):r.state===3?action('Восстановить копию','return'):'')+action('Примечание','edit')}</div></details>`;
         }).join('');
     }
-    view.querySelectorAll('select,input').forEach(el=>el.oninput=()=>{f[el.id]=el.id==='name'?el.value:Number(el.value);display();});
+    onFilterChange(display);
     display();
 }
 function statistics(){
-    const chart=(title,names,counts)=>`<section><h2>${title}</h2>${names.map((name,i)=>`<label>${name} · ${counts[i]}<progress max="${data.rows.length||1}" value="${counts[i]}"></progress></label>`).join('')}</section>`;
-    show(back()+'<h1>Статистика угроз</h1><p>Всего объектов: '+data.rows.length+'</p>'+chart('По типу угрозы',data.types,data.categories)+chart('По состоянию',data.states,data.counts));
+    const chart=(title,names,counts)=>`<section><h2>${title}</h2>${names.map((name,i)=>`<label>${name} · ${counts[i]}<progress max="${data.total||1}" value="${counts[i]}"></progress></label>`).join('')}</section>`;
+    show(back()+'<h1>Статистика угроз</h1><p>Всего объектов: '+data.total+'</p>'+chart('По типу угрозы',data.types,data.categories)+chart('По состоянию',data.states,data.counts));
 }
 function copies(){
     show(back()+'<h1>Резервные копии</h1><p>'+button('Создать копию','backup','primary')+'</p>'+
         (data.copies.map((c,i)=>`<section><b>${c.date}</b><p>Объектов: ${c.count}</p>${button('Восстановить','restore:copies:'+i)}</section>`).join('')||'Копий пока нет'));
 }
 function historyView(){
-    const events=data.events.trimEnd().split('\n').reverse().map(line=>line.split('\t'));
-    const actions=[...new Set(events.map(e=>e[1]))];
     show(back()+`<h1>Журнал действий</h1><section class="stack">
     <input id="query" type="search" aria-label="Поиск по объекту" placeholder="Поиск по объекту">
-    <select id="action" aria-label="Действие"><option value="-1">Все действия</option>${options(actions)}</select>
+    <select id="action" aria-label="Действие"><option value="-1">Все действия</option></select>
     <div class="grid"><label>С<input type="date" id="start"></label><label>По<input type="date" id="end"></label></div>
     ${button('Сбросить','history')}</section><div id="events"></div>`);
     function display(){
-        const action=Number(byId('action').value),start=byId('start').value,end=byId('end').value;
-        const query=byId('query').value.toLowerCase();
-        byId('events').innerHTML=events.filter(([time,name,file=''])=>{
-            const day=time.slice(0,10).split('.').reverse().join('-');
-            return (action<0||name===actions[action]) && (!start||day>=start) && (!end||day<=end) && file.toLowerCase().includes(query);
-        }).map(([time,name,file=''])=>`<section><small>${esc(time)}</small><p>${esc(name)}<br>${esc(file)}</p></section>`).join('')||'Нет событий';
+        const fields={
+            query:byId('query').value,
+            event:data.actions?.[byId('action').value] || '',
+            start:byId('start').value,
+            end:byId('end').value
+        };
+        byId('events').replaceChildren();
+        requestView('history',fields,()=>{
+            if(byId('action').options.length===1)
+                byId('action').insertAdjacentHTML('beforeend',options(data.actions));
+            byId('events').innerHTML=data.events.map(([time,name,file])=>
+                `<section><small>${esc(time)}</small><p>${esc(name)}<br>${esc(file)}</p></section>`
+            ).join('') || 'Нет событий';
+        });
     }
-    view.querySelectorAll('input,select').forEach(el=>el.oninput=display);
+    onFilterChange(display);
     display();
 }
 function navigate(command){
@@ -204,7 +239,7 @@ function navigate(command){
         break;
     case 'isolate': case 'return': case 'resolve': {
         const state={isolate:1,return:0,resolve:3}[action];
-        if(confirm(['Восстановить серверную копию?','Изолировать серверную копию?','','Переместить копию в корзину до конца сеанса?'][state]))send('move',{index,state},()=>list(mode));
+        if(confirm(['Восстановить серверную копию?','Изолировать серверную копию?','','Переместить копию в корзину до конца сеанса?'][state]))send('move',{index:data.visible[index].index,state},()=>list(mode));
         break;
     }
     }

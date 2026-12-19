@@ -12,6 +12,61 @@ static QJsonArray rows(const vector<Record> &records) {
     return result;
 }
 
+// После сортировки позиция строки на экране отличается от позиции в журнале.
+static QJsonObject recordList(Database &db, const QJsonObject &request) {
+    QString mode = request["mode"].toString();
+    int type = request["type"].toInt(-1);
+    int state = request["state"].toInt(-1);
+    int order = request["order"].toInt(0);
+    require(order >= 0 && order <= int(SortField::Status), "Неизвестный порядок сортировки.");
+    require(type >= -1 && type < types.size() && state >= -1 && state < states.size(),
+            "Проверьте параметры фильтра.");
+    if (mode == "quarantine") state = int(State::Quarantine);
+    if (mode == "trash") state = int(State::Trash);
+
+    auto source = mode == "snapshot" ? db.readActive() : db.readAll();
+    auto visible = selectRecords(source, request["name"].toString(), type, state,
+                                 SortField(order), request["reverse"].toInt() == 0);
+    QMap<quint64, int> positions;
+    for (int i = 0; i < int(source.size()); ++i)
+        positions[source[i].key] = i;
+
+    QJsonArray result = rows(visible);
+    for (int i = 0; i < result.size(); ++i) {
+        QJsonObject row = result[i].toObject();
+        row["index"] = positions.value(visible[i].key);
+        row["days"] = visible[i].changed.daysTo(QDate::currentDate());
+        result[i] = row;
+    }
+    return {{"visible", result}};
+}
+
+static QJsonObject eventList(const QJsonObject &request) {
+    QString query = request["query"].toString().trimmed();
+    QString action = request["event"].toString();
+    QDate start = QDate::fromString(request["start"].toString(), Qt::ISODate);
+    QDate end = QDate::fromString(request["end"].toString(), Qt::ISODate);
+    require(!start.isValid() || !end.isValid() || start <= end, "Дата начала позже даты окончания.");
+
+    QFile file("events.log");
+    require(file.open(QIODevice::ReadOnly), "Журнал действий недоступен.");
+    QStringList lines = QString::fromUtf8(file.readAll()).split('\n', Qt::SkipEmptyParts);
+    QStringList actions;
+    QJsonArray events;
+    for (int i = lines.size() - 1; i >= 0; --i) {
+        QStringList parts = lines[i].split('\t');
+        if (parts.size() != 3) continue;
+        if (!actions.contains(parts[1])) actions.append(parts[1]);
+        QDate day = QDate::fromString(parts[0].left(10), "dd.MM.yyyy");
+        if (start.isValid() && day < start) continue;
+        if (end.isValid() && day > end) continue;
+        if (!action.isEmpty() && action != parts[1]) continue;
+        if (!parts[2].contains(query, Qt::CaseInsensitive)) continue;
+        events.append(QJsonArray::fromStringList(parts));
+    }
+    return {{"events", events}, {"actions", QJsonArray::fromStringList(actions)}};
+}
+
 // Отдельный процесс и временный каталог на каждую открытую вкладку.
 class Session {
     Database db;
@@ -87,6 +142,8 @@ public:
             db.log(action == "password" ? "Смена пароля" : "Вход",user);
         }
         require(signedIn,"Войдите в систему.");
+        if (action == "list") return recordList(db, request);
+        if (action == "history") return eventList(request);
         auto records = db.readAll();
         auto selected = [&]() {
             require(index >= 0 && index < int(records.size()),"Выберите запись.");
@@ -129,14 +186,12 @@ public:
         for (auto count: summary.byType) categories.append(count);
         for (const auto &copy : db.copies())
             copies.append(QJsonObject{{"date",copy.created.toString("dd.MM.yyyy HH:mm:ss")},{"count",copy.count}});
-        QFile log("events.log");
-        log.open(QIODevice::ReadOnly);
-        QJsonObject result{{"user",user},{"rows",rows(records)},{"counts",counts},{"categories",categories},
-            {"copies",copies},{"events",QString::fromUtf8(log.readAll())},{"today",QDate::currentDate().toString(Qt::ISODate)},
+        QJsonObject result{{"user",user},{"total",summary.total},{"counts",counts},{"categories",categories},
+            {"copies",copies},
             {"types",QJsonArray::fromStringList(types)},{"risks",QJsonArray::fromStringList(risks)},
             {"states",QJsonArray::fromStringList(states)}};
         result["samples"] = QJsonArray::fromStringList(sampleNames);
-        if (QFile::exists("active.bin")) result["snapshot"] = rows(db.readActive());
+        result["snapshot"] = QFile::exists("active.bin");
         if (action == "scan") {
             result["scan"] = rows({pending}).first();
             result["canSave"] = pending.type != types.indexOf("Не определён");
