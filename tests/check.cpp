@@ -15,9 +15,40 @@ static QPushButton *findButton(QWidget *window, QString text) {
     throw runtime_error("Не найдена кнопка");
 }
 
+static void checkSorting() {
+    vector<Record> rows(3);
+    for (int i = 0; i < 3; ++i) {
+        rows[i].key = i + 1;
+        rows[i].name = QString::number(3 - i);
+        rows[i].risk = 2 - i;
+        rows[i].state = State(2 - i);
+        rows[i].detected = QDate(2026, 11, 3 - i);
+    }
+    // Троян, Майнер, Червь.
+    rows[0].type = 0;
+    rows[1].type = 1;
+    rows[2].type = 3;
+    for (auto field : {SortField::Name, SortField::Risk, SortField::Date, SortField::Status}) {
+        auto up = selectRecords(rows, "", -1, -1, field, true);
+        auto down = selectRecords(up, "", -1, -1, field, false);
+        assert(up.size() == 3 && up[0].key == 3 && up[1].key == 2 && up[2].key == 1);
+        assert(down.size() == 3 && down[0].key == 1 && down[1].key == 2 && down[2].key == 3);
+    }
+    auto byType = selectRecords(rows, "", -1, -1, SortField::Type, true);
+    assert(byType[0].key == 2 && byType[1].key == 1 && byType[2].key == 3);
+    auto reverseType = selectRecords(rows, "", -1, -1, SortField::Type, false);
+    assert(reverseType[0].key == 3 && reverseType[1].key == 1 && reverseType[2].key == 2);
+    rows[1].risk = rows[0].risk;
+    auto equal = selectRecords(rows, "", -1, -1, SortField::Risk, true);
+    assert(equal[1].key == 1 && equal[2].key == 2);
+    assert(selectRecords(rows, "нет", -1, -1, SortField::Name, true).empty());
+    assert(selectRecords(rows, "", 1, -1, SortField::Name, true).size() == 1);
+}
+
 int main(int argc, char **argv) {
     QApplication app(argc,argv);
     applyStyle();
+    checkSorting();
     QTemporaryDir folder;
     assert(folder.isValid() && QDir::setCurrent(folder.path()));
     Database db;

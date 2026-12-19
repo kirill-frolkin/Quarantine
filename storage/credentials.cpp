@@ -1,6 +1,6 @@
 #include "database.h"
 #include <QPasswordDigestor>
-#ifdef MOBILE_SERVER
+#ifdef mobileServerBuild
 #include <openssl/evp.h>
 #endif
 using namespace std;
@@ -8,7 +8,7 @@ using namespace std;
 bool accountExists() { return QFile::exists("account.bin"); }
 
 static QByteArray passwordDigest(const QString &password, const QByteArray &salt) {
-#ifdef MOBILE_SERVER
+#ifdef mobileServerBuild
     // На сервере используем оптимизированную реализацию того же PBKDF2.
     QByteArray input = password.toUtf8();
     QByteArray hash(32, 0);

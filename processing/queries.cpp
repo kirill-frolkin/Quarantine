@@ -22,6 +22,23 @@ static int compareRecords(const Record &a, const Record &b, SortField field) {
     return 0;
 }
 
+// После прохода последний элемент уже на своём месте.
+static void bubbleSort(vector<Record> &records, SortField field, bool ascending) {
+    int count = records.size();
+    bool sorted = false;
+    while (!sorted && count > 1) {
+        sorted = true;
+        for (int i = 0; i < count - 1; ++i) {
+            int order = compareRecords(records[i], records[i + 1], field);
+            if ((ascending && order > 0) || (!ascending && order < 0)) {
+                swap(records[i], records[i + 1]);
+                sorted = false;
+            }
+        }
+        --count;
+    }
+}
+
 vector<Record> selectRecords(const vector<Record> &records, const QString &name,
                             int type, int state, SortField field, bool ascending) {
     vector<Record> result;
@@ -31,9 +48,6 @@ vector<Record> selectRecords(const vector<Record> &records, const QString &name,
         if (state >= 0 && int(r.state) != state) continue;
         result.push_back(r);
     }
-    stable_sort(result.begin(), result.end(), [=](const Record &a, const Record &b) {
-        int order = compareRecords(a, b, field);
-        return ascending ? order < 0 : order > 0;
-    });
+    bubbleSort(result, field, ascending);
     return result;
 }

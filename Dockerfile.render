@@ -11,7 +11,7 @@ COPY tests/ tests/
 RUN make -j2 && make test
 RUN apt-get -o Acquire::Max-FutureTime=$MAX_FUTURE update && apt-get install -y --no-install-recommends libssl-dev
 COPY phone/session.cpp phone/
-RUN g++ -O2 -fPIC -std=c++17 -I.  -DMOBILE_SERVER phone/session.cpp storage/credentials.cpp build/storage/database.o build/storage/journal.o build/processing/*.o -o session -lcrypto $(pkg-config --cflags --libs Qt5Network)
+RUN g++ -O2 -fPIC -std=c++17 -I.  -DmobileServerBuild phone/session.cpp storage/credentials.cpp build/storage/database.o build/storage/journal.o build/processing/*.o -o session -lcrypto $(pkg-config --cflags --libs Qt5Network)
 
 FROM debian:bookworm-slim AS viewer
 ARG MAX_FUTURE=10
