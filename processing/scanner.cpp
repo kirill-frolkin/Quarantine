@@ -75,9 +75,14 @@ Record scanFile(const QString &path) {
     return r;
 }
 
-QString verdict(const Record &r) {
+QString verdict(const Record &r, bool detailed) {
     if (r.digest.isEmpty()) return "Старая запись без файла";
-    if (r.type == types.indexOf("Не определён")) return "Совпадений в учебном справочнике нет";
+    if (r.type == types.indexOf("Не определён")) {
+        if (detailed)
+            return "Известные угрозы не обнаружены. Контрольная сумма файла отсутствует "
+                   "в учебном справочнике. Безопасность файла не гарантирована.";
+        return "Известные угрозы не обнаружены";
+    }
     return "Обнаружен тестовый объект";
 }
 

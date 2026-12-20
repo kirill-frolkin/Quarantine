@@ -6,7 +6,9 @@ static void card(QWidget *parent, Record r, Database *db = nullptr) {
     QDialog dialog(parent);
     bool checking = db != nullptr;
     auto *layout = page(dialog, checking ? "Результат проверки" : "Сведения об объекте", 610, 455);
-    layout->addWidget(label(verdict(r), "subtitle"));
+    auto *summary = label(verdict(r, true), "subtitle");
+    summary->setWordWrap(true);
+    layout->addWidget(summary);
     auto *form = new QFormLayout;
     auto field = [&](QString title, QString value) {
         auto *text = label(value.isEmpty() ? "—" : value);
@@ -35,7 +37,6 @@ static void card(QWidget *parent, Record r, Database *db = nullptr) {
     if (checking) {
         if (qEnvironmentVariableIsSet("QUARANTINE_DEMO"))
             layout->insertWidget(1, label("Демонстрация. Все операции выполняются с временной копией.", "subtitle"));
-        layout->insertWidget(1, label("Проверены только учебные образцы. Безопасность файла не гарантируется.", "muted"));
         auto *move = button("В карантин", "primary");
         actions->addWidget(move);
         QObject::connect(move, &QPushButton::clicked, &dialog, [&] {

@@ -10,6 +10,6 @@ inline const QStringList sampleNames = {
 QByteArray sampleText(Sample sample);
 QByteArray fileHash(const QString &path);
 Record scanFile(const QString &path);
-QString verdict(const Record &record);
+QString verdict(const Record &record, bool detailed = false);
 void checkFile(const Record &record, const QString &path);
 QString storedPath(const Record &record);

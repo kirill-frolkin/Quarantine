@@ -7,7 +7,7 @@ static QJsonArray rows(const vector<Record> &records) {
     QJsonArray result;
     for (const Record &r : records)
         result.append(QJsonObject{{"name",r.name},{"note",r.note},{"type",r.type},{"risk",r.risk},
-            {"hash",QString(r.digest.toHex())},{"size",r.size},{"result",verdict(r)},
+            {"hash",QString(r.digest.toHex())},{"size",r.size},{"result",verdict(r, true)},
             {"state",int(r.state)},{"date",r.detected.toString(Qt::ISODate)},{"changed",r.changed.toString(Qt::ISODate)}});
     return result;
 }
@@ -74,6 +74,22 @@ class Session {
     bool signedIn = false;
     Record pending;
     int uploads = 0;
+    int uploadedBytes = 0;
+    QByteArray incoming;
+    static constexpr int maxFileSize = 5 * 1024 * 1024;
+
+    void receivePart(const QJsonObject &request) {
+        int offset = request["offset"].toInt(-1);
+        if (offset == 0) incoming.clear();
+        require(offset == incoming.size(), "Нарушен порядок загрузки. Выберите файл заново.");
+        QByteArray part = QByteArray::fromBase64(request["content"].toString().toLatin1(),
+                                                QByteArray::AbortOnBase64DecodingErrors);
+        require(!part.isEmpty() && offset + part.size() <= maxFileSize,
+                "Нужен непустой файл до 5 МБ.");
+        require(uploadedBytes + offset + part.size() <= 25 * 1024 * 1024,
+                "За сеанс можно загрузить до 25 МБ. Начните новый сеанс.");
+        incoming.append(part);
+    }
 
     Record checkUpload(const QJsonObject &request) {
         require(uploads < 100, "Начните новый учебный сеанс.");
@@ -85,12 +101,19 @@ class Session {
             bytes = sampleText(Sample(number));
             name = sampleNames[number];
         } else {
-            require(name.endsWith(".txt", Qt::CaseInsensitive) && name.size() <= 100 &&
-                    !name.contains('/') && !name.contains('\\') && !name.contains(QChar::Null),
-                    "Выберите текстовый файл с коротким именем.");
-            bytes = QByteArray::fromBase64(request["content"].toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
-            require(!bytes.isEmpty() && bytes.size() <= 8192 && !bytes.contains(char(0)) &&
-                    QString::fromUtf8(bytes).toUtf8() == bytes, "Нужен текст UTF-8 до 8 КБ.");
+            QString extension = QFileInfo(name).suffix().toLower();
+            const QStringList formats = {"txt", "pdf", "docx", "jpg", "jpeg", "png"};
+            require(formats.contains(extension), "Выберите TXT, PDF, DOCX, JPG, JPEG или PNG.");
+            require(name.size() <= 100 && name.toUtf8().size() <= 255 &&
+                    !name.contains('/') && !name.contains('\\') &&
+                    !name.contains(QRegularExpression("[\\x00-\\x1f]")),
+                    "Проверьте имя файла. Допускается до 100 символов.");
+            receivePart(request);
+            bytes.swap(incoming);
+            if (extension == "txt")
+                require(!bytes.contains(char(0)) && QString::fromUtf8(bytes).toUtf8() == bytes,
+                        "Сохраните текстовый файл в кодировке UTF-8.");
+            uploadedBytes += bytes.size();
         }
         ++uploads;
         QString folder = "inbox/" + QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
@@ -142,6 +165,10 @@ public:
             db.log(action == "password" ? "Смена пароля" : "Вход",user);
         }
         require(signedIn,"Войдите в систему.");
+        if (action == "part") {
+            receivePart(request);
+            return {{"received", incoming.size()}};
+        }
         if (action == "list") return recordList(db, request);
         if (action == "history") return eventList(request);
         auto records = db.readAll();

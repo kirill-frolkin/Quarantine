@@ -70,7 +70,8 @@ int main(int argc, char **argv) {
         auto *session = new QProcess(&app);
         session->setWorkingDirectory(folder->path());
         session->setProcessChannelMode(QProcess::ForwardedErrorChannel);
-        browser->setMaxAllowedIncomingMessageSize(16384);
+        // 384 КБ после кодирования в Base64 занимают 512 КБ плюс поля JSON.
+        browser->setMaxAllowedIncomingMessageSize(530 * 1024);
         QObject::connect(browser, &QWebSocket::disconnected, session, &QProcess::kill);
         QObject::connect(session, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
                          &app, [session,folder,&active] {

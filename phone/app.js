@@ -28,7 +28,25 @@ function notice(text='',error=false){
     message.className = error ? 'error' : '';
     message.textContent = text;
 }
+function ask(question,label,accept,option=''){
+    const box=document.createElement('dialog');
+    box.setAttribute('aria-labelledby','question');
+    box.innerHTML='<h2 id="question">'+esc(question)+'</h2>'+
+        (option?'<label class="check"><input type="checkbox">'+esc(option)+'</label>':'')+
+        '<div class="actions"><button autofocus>Отмена</button><button class="primary">'+esc(label)+'</button></div>';
+    document.body.append(box);
+    const [cancel,ok]=box.querySelectorAll('button');
+    cancel.onclick=()=>box.remove();
+    box.oncancel=()=>box.remove();
+    ok.onclick=()=>{
+        box.remove();
+        accept(Boolean(box.querySelector('input:checked')));
+    };
+    if(box.showModal)box.showModal();
+    else box.setAttribute('open','');
+}
 function show(html){
+    document.querySelector('dialog')?.remove();
     clearTimeout(timer);
     nextQuery=null;
     notice();
@@ -56,7 +74,7 @@ function connect(){
         }
         notice();
         if(result.error){notice(result.error,true);return;}
-        if(result.visible || result.events)Object.assign(data,result);
+        if(result.visible || result.events || result.received)Object.assign(data,result);
         else data=result;
         finish();
     };
@@ -106,17 +124,41 @@ function home(){
 }
 function scan(){
     show(back()+'<section class="stack"><h1>Проверка файла</h1>'+
-        '<p>Выберите учебный образец или отправьте на сервер копию текста UTF-8 до 8 КБ. Не отправляйте личные данные. Оригинал останется на телефоне.</p>'+
+        '<p>Выберите учебный образец или отправьте копию файла до 5 МБ (до 25 МБ за сеанс). Не отправляйте личные данные. Оригинал останется на телефоне.</p>'+
         '<div class="grid">'+data.samples.map((name,i)=>button(esc(name),'sample:'+i)).join('')+'</div>'+
-        '<label>Свой файл (.txt)<input type="file" id="file" accept=".txt"></label>'+
+        '<label>TXT (UTF-8), PDF, DOCX, JPG, JPEG или PNG<input type="file" id="file" accept=".txt,.pdf,.docx,.jpg,.jpeg,.png"></label>'+
         button('Проверить копию','upload','primary')+'</section>');
 }
 function upload(){
     const file=byId('file').files[0];
-    if(!file || file.size>8192){notice('Выберите файл до 8 КБ.',true);return;}
+    if(!file || !file.size || file.size>5*1024*1024){
+        notice('Выберите непустой файл до 5 МБ.',true);
+        return;
+    }
+    if(!/\.(txt|pdf|docx|jpe?g|png)$/i.test(file.name)){
+        notice('Поддерживаются TXT, PDF, DOCX, JPG, JPEG и PNG.',true);
+        return;
+    }
     const reader=new FileReader();
-    reader.onload=()=>send('scan',{name:file.name,content:reader.result.split(',')[1]},result);
-    reader.onerror=()=>notice('Ошибка чтения файла.',true);
+    view.querySelectorAll('button,input').forEach(el=>el.disabled=true);
+    reader.onerror=()=>{
+        view.querySelectorAll('button,input').forEach(el=>el.disabled=false);
+        notice('Ошибка чтения файла.',true);
+    };
+    reader.onload=()=>{
+        if(!byId('file'))return;
+        const encoded=reader.result.split(',')[1];
+        // Три байта файла кодируются четырьмя символами Base64.
+        function sendPart(offset){
+            const start=offset/3*4;
+            const content=encoded.slice(start,start+512*1024);
+            const fields={name:file.name,offset,content};
+            if(start+content.length===encoded.length)send('scan',fields,result);
+            else send('part',fields,()=>sendPart(data.received));
+            if(busy)notice('Загрузка файла: '+Math.floor(100*offset/file.size)+' %');
+        }
+        sendPart(0);
+    };
     reader.readAsDataURL(file);
 }
 function details(r){
@@ -125,7 +167,7 @@ function details(r){
 function result(){
     const r=data.scan;
     show(back()+'<section class="stack"><h1>'+esc(r.name)+'</h1>'+details(r)+
-        '<p>'+data.types[r.type]+' · '+data.risks[r.risk]+'</p><p>Проверка только по учебному справочнику.</p>'+
+        '<p>'+data.types[r.type]+' · '+data.risks[r.risk]+'</p>'+
         button('Изолировать копию','isolateScan','primary')+(data.canSave?button('В журнал','saveScan'):'')+'</section>');
 }
 function editor(index,origin){
@@ -138,7 +180,12 @@ function editor(index,origin){
         send('edit',{index:row.index,note:e.target.elements.note.value},()=>navigate(origin));
     };
 }
-function list(mode){
+function noteText(text){
+    if(!text)return '';
+    if(text.length<=120)return '<p>'+esc(text)+'</p>';
+    return '<details class="note"><summary><span>'+esc(text.slice(0,120))+'… Показать полностью</span><b>Свернуть примечание</b></summary><p>'+esc(text)+'</p></details>';
+}
+function list(mode,success=''){
     const trash=mode==='trash', quarantine=mode==='quarantine', snapshot=mode==='snapshot';
     const title=trash?'Корзина':quarantine?'Карантин':snapshot?'Список активных угроз':'Журнал угроз';
     const f=filters[mode] ||= {name:'',type:-1,state:-1,order:0,reverse:0};
@@ -162,6 +209,7 @@ function list(mode){
         requestView('list',{mode,...f},render);
     }
     function render(){
+        if(success){notice(success);success="";}
         const rows=data.visible;
         byId('count').textContent=rows.length?'Показано объектов: '+rows.length:'Нет объектов для отображения';
         byId('rows').innerHTML=rows.map((r,n)=>{
@@ -169,7 +217,7 @@ function list(mode){
             return `<details><summary>${n+1}. ${esc(r.name)}<small class="c${r.state}">${data.states[r.state]} · ${data.types[r.type]} · ${data.risks[r.risk]}</small></summary>
             <p>Обнаружение · ${date(r.date)}<br>Смена состояния · ${date(r.changed)}
             ${quarantine?'<br>Дней в карантине · '+r.days:''}</p>
-            ${details(r)}<p>${esc(r.note)}</p><div class="actions">
+            ${details(r)}${noteText(r.note)}<div class="actions">
             ${snapshot?'':(r.state===0?action('В карантин','isolate','primary'):r.state===1?action('Восстановить копию','return')+action('В корзину','resolve','danger'):r.state===3?action('Восстановить копию','return'):'')+action('Примечание','edit')}</div></details>`;
         }).join('');
     }
@@ -219,7 +267,10 @@ function navigate(command){
     case 'sample': send('scan',{sample:Number(mode)},result);break;
     case 'upload': upload();break;
     case 'saveScan': send(action,{},()=>list('list'));break;
-    case 'isolateScan': send(action,{},()=>list('quarantine'));break;
+    case 'isolateScan':
+        ask('Изолировать копию «'+data.scan.name+'»?','В карантин',
+            ()=>send(action,{},()=>list('quarantine','Копия в карантине')));
+        break;
     case 'edit': editor(index,mode);break;
     case 'trash': case 'list': case 'quarantine': case 'snapshot': list(action);break;
     case 'reset': delete filters[mode];list(mode);break;
@@ -230,16 +281,24 @@ function navigate(command){
     case 'copies': copies();break;
     case 'backup': send('backup',{},copies);break;
     case 'restore':
-        if(confirm('Восстановить копию от '+data.copies[index].date+'? Объектов: '+data.copies[index].count+'. Текущие записи сохранятся в отдельной копии.'))
-            send('restore',{index,refresh:confirm('Сформировать список активных угроз заново?')},copies);
+        ask('Восстановить журнал от '+data.copies[index].date+'? Текущие записи сохранятся отдельно.',
+            'Восстановить',refresh=>send('restore',{index,refresh},copies),'Обновить список активных угроз');
         break;
-    case 'createSnapshot':
-        if(!data.snapshot||confirm('Заменить сохранённый список?'))
-            send('snapshot',{},()=>{delete filters.snapshot;list('snapshot');});
+    case 'createSnapshot': {
+        const save=()=>send('snapshot',{},()=>{delete filters.snapshot;list('snapshot');});
+        if(data.snapshot)ask('Заменить сохранённый список?','Заменить',save);
+        else save();
         break;
+    }
     case 'isolate': case 'return': case 'resolve': {
+        const row=data.visible[index];
         const state={isolate:1,return:0,resolve:3}[action];
-        if(confirm(['Восстановить серверную копию?','Изолировать серверную копию?','','Переместить копию в корзину до конца сеанса?'][state]))send('move',{index:data.visible[index].index,state},()=>list(mode));
+        const labels={0:'Восстановить',1:'В карантин',3:'В корзину'};
+        const questions={0:'Восстановить копию',1:'Изолировать копию',3:'Переместить в корзину до конца сеанса'};
+        const messages={0:'Копия восстановлена',1:'Копия в карантине',3:'Копия в корзине'};
+        ask(questions[state]+' «'+row.name+'»?',labels[state],()=>{
+            send('move',{index:row.index,state},()=>list(mode,messages[state]+' · '+row.name));
+        });
         break;
     }
     }

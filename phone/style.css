@@ -45,3 +45,12 @@ summary small{display:block;font-weight:400;margin:5px 0}
 progress{width:100%;accent-color:#2160c2;height:13px;margin:4px 0 13px}
 @media(min-width:570px){.stats{grid-template-columns:repeat(4,1fr)}}
 @media(max-width:370px){nav.grid{grid-template-columns:1fr}section{padding:12px}}
+dialog{width:min(92vw,410px);border:0;border-radius:18px;padding:22px;color:#152e50;box-shadow:0 12px 50px #122d5340}
+dialog[open]{position:fixed;inset:0;margin:auto;z-index:5}
+dialog::backdrop{background:#10244488}
+dialog .actions{margin-top:18px}
+.note{padding:0;border:none;color:#1b58be}
+.note summary{font-size:14px;min-height:24px}
+.note p{color:#152e50;white-space:pre-wrap}
+.note:not([open]) b,.note[open] span{display:none}
+#message{overflow-wrap:anywhere;pointer-events:none}
