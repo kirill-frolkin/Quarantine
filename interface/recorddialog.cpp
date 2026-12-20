@@ -73,7 +73,7 @@ void showDetails(QWidget *parent, const Record &r) {
 
 bool editRecord(QWidget *parent, Database &db, Record r) {
     if (r.key == 0) {
-        QString folder = qEnvironmentVariableIsSet("TRAINING_ONLY") ? QDir("inbox").absolutePath() : QDir::homePath();
+        QString folder = QDir("inbox/Примеры").absolutePath();
         QString path = QFileDialog::getOpenFileName(parent, "Выберите файл", folder, {},
                                                    nullptr, QFileDialog::DontResolveSymlinks);
         if (path.isEmpty()) return false;

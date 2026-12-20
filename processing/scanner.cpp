@@ -57,7 +57,8 @@ Record scanFile(const QString &path) {
     r.name = file.fileName();
     r.size = file.size();
     QString folder = QDir::currentPath() + "/";
-    require(!r.path.startsWith(folder) || r.path.startsWith(folder + "inbox/"),
+    QString root = qEnvironmentVariable("PROFILE_ROOT", QDir::currentPath()) + "/";
+    require(!r.path.startsWith(root) || r.path.startsWith(folder + "inbox/"),
             "Служебные файлы программы недоступны для проверки.");
     if (qEnvironmentVariableIsSet("TRAINING_ONLY"))
         require(r.path.startsWith(folder + "inbox/"), "В демонстрации доступны только учебные файлы.");

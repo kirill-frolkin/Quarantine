@@ -23,3 +23,4 @@ void showHistory(QWidget *parent);
 bool dashboard(Database &db, QString user);
 QString demoCopy(const QString &path);
 void runDemo(Database &db);
+void prepareSamples();

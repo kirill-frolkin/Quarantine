@@ -47,3 +47,46 @@ bool checkAccount(const QString &user, const QString &password) {
             "Учётная запись повреждена.");
     return passwordDigest(password, salt) == hash && user.trimmed() == login;
 }
+
+// Перед входом текущая папка — общий каталог данных.
+// Первый пользователь остаётся в нём, чтобы сохранить пути старых записей.
+bool openProfile(const QString &user, const QString &password, bool create) {
+    QString name = user.trimmed();
+    require(!name.isEmpty() && name.size() <= 40 &&
+            !name.contains(QRegularExpression("[\\x00-\\x1f]")), "Проверьте имя пользователя.");
+    QString root = QDir::currentPath();
+    QString folder = root;
+    if (accountExists()) {
+        QFile first("account.bin");
+        require(first.open(QIODevice::ReadOnly), "Учётная запись недоступна.");
+        QString owner;
+        QDataStream input(&first);
+        input >> owner;
+        require(input.status() == QDataStream::Ok && !owner.isEmpty(), "Учётная запись повреждена.");
+        if (owner != name) {
+            // Логин не используется как путь к файлу.
+            QByteArray id = QCryptographicHash::hash(name.toUtf8(), QCryptographicHash::Sha256);
+            folder = root + "/profiles/" + id.toHex();
+            if (QFileInfo("profiles").isSymLink() || QFileInfo(folder).isSymLink())
+                throw runtime_error("Каталог пользователя недоступен.");
+        }
+    }
+    bool exists = QFile::exists(folder + "/account.bin");
+    if (create) {
+        require(!exists, "Это имя уже занято. Выберите другое.");
+        require(QDir().mkpath(folder), "Не удалось создать каталог пользователя.");
+    } else if (!exists) return false;
+
+    require(QDir::setCurrent(folder), "Не удалось открыть каталог пользователя.");
+    try {
+        if (create) saveAccount(name, password);
+        else if (!checkAccount(name, password)) {
+            require(QDir::setCurrent(root), "Не удалось вернуться в каталог данных.");
+            return false;
+        }
+        return true;
+    } catch (...) {
+        QDir::setCurrent(root);
+        throw;
+    }
+}

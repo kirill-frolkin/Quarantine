@@ -173,9 +173,47 @@ static void checkDemoCopy() {
     assert(QDir::setCurrent(initial));
 }
 
+static void checkProfiles() {
+    QString initial = QDir::currentPath();
+    QTemporaryDir root;
+    assert(root.isValid() && QDir::setCurrent(root.path()));
+    qputenv("PROFILE_ROOT", root.path().toUtf8());
+    Database db;
+    saveAccount("Первый", "первый-пароль");
+    assert(openProfile("Первый", "первый-пароль", false));
+    db.initialize();
+    prepareSamples();
+    QString path = "inbox/Примеры/" + sampleNames[0];
+    db.registerFile(scanFile(path), true);
+    db.backup();
+    db.exportActive();
+    assert(!QFile::exists(path));
+    expectError([&] { openProfile("Первый","другой-пароль",true); });
+    assert(openProfile("Второй","новый-пароль",true));
+    db.initialize();
+    prepareSamples();
+    assert(QFile::exists(path) && db.readAll().empty());
+    assert(db.copies().empty() && !QFile::exists("active.bin") && !QFile::exists("events.log"));
+    expectError([&] { scanFile(root.filePath("account.bin")); });
+    db.registerFile(scanFile(path), false);
+    assert(QDir::setCurrent(root.path()));
+    assert(!openProfile("Второй","первый-пароль",false));
+    assert(QDir::currentPath() == root.path());
+    assert(openProfile("Первый","первый-пароль",false));
+    prepareSamples();
+    assert(!QFile::exists(path) && db.copies().size() == 1);
+    db.changeState(1, State::Active);
+    assert(QFile::exists(path));
+    assert(openProfile("Второй","новый-пароль",false));
+    assert(db.readAll().size() == 1 && db.find(1).state == State::Active);
+    qunsetenv("PROFILE_ROOT");
+    assert(QDir::setCurrent(initial));
+}
+
 int main(int argc, char **argv) {
     QApplication app(argc,argv);
     applyStyle();
+    checkProfiles();
     checkSorting();
     checkSamples();
     checkDemoCopy();

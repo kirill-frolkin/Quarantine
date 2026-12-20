@@ -70,6 +70,7 @@ static QJsonObject eventList(const QJsonObject &request) {
 // Отдельный процесс и временный каталог на каждую открытую вкладку.
 class Session {
     Database db;
+    const QString root = QDir::currentPath();
     QString user;
     bool signedIn = false;
     Record pending;
@@ -138,28 +139,33 @@ public:
         QString password = request["password"].toString();
         int index = request["index"].toInt(-1);
         if (action == "logout") {
-            signedIn = false;
+            require(signedIn, "Сначала войдите.");
             db.log("Выход из системы", user);
+            require(QDir::setCurrent(root), "Каталог данных недоступен.");
+            signedIn = false;
+            user.clear();
+            pending = Record{};
+            incoming.clear();
             return {{"login",true}};
         }
         if (action == "register" || action == "login" || action == "password") {
             require(password.size() <= 128,"Слишком длинный пароль.");
-            if (action == "register") {
-                require(!accountExists(),"Учётная запись уже создана.");
-                user = request["user"].toString().trimmed();
-                require(!user.contains(QRegularExpression("[\\x00-\\x1f]")),"Проверьте имя пользователя.");
-                saveAccount(user,password);
-                db.initialize();
-            } else {
-                require(accountExists() && (action == "login" || signedIn),"Сначала войдите.");
-                require(!pause.isValid() || pause.elapsed() >= 15000,"Повторите через 15 секунд.");
-                QString old = action == "login" ? password : request["old"].toString();
-                if (!checkAccount(action == "login" ? request["user"].toString().trimmed() : user,old)) {
-                    if (++attempts >= 3) { pause.start(); attempts = 0; }
-                    throw runtime_error("Проверьте имя и пароль.");
-                }
-                if (action == "password") saveAccount(user,password);
+            require(!pause.isValid() || pause.elapsed() >= 15000,"Повторите через 15 секунд.");
+            bool change = action == "password";
+            require(change == signedIn, "Проверьте состояние сеанса.");
+            QString name = change ? user : request["user"].toString().trimmed();
+            bool accepted = change ? checkAccount(user, request["old"].toString())
+                                   : openProfile(name, password, action == "register");
+            if (!accepted) {
+                if (++attempts >= 3) { pause.start(); attempts = 0; }
+                throw runtime_error("Проверьте имя и пароль.");
             }
+            if (change) saveAccount(user,password);
+            else {
+                try { db.initialize(); }
+                catch (...) { QDir::setCurrent(root); throw; }
+            }
+            user = name;
             signedIn = true;
             attempts = 0;
             db.log(action == "password" ? "Смена пароля" : "Вход",user);

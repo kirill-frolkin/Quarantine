@@ -36,3 +36,4 @@ private:
 bool accountExists();
 void saveAccount(const QString &user, const QString &password);
 bool checkAccount(const QString &user, const QString &password);
+bool openProfile(const QString &user, const QString &password, bool create);

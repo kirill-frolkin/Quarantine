@@ -23,7 +23,9 @@ int main(int argc, char **argv) {
         }
         QString path = qEnvironmentVariable("QUARANTINE_DATA", QCoreApplication::applicationDirPath()+"/data");
         require(QDir().mkpath(path) && QDir::setCurrent(path), "Не удалось открыть каталог данных.");
-        QLockFile lock("session.lock");
+        QString root = QDir::currentPath();
+        qputenv("PROFILE_ROOT", root.toUtf8());
+        QLockFile lock(root + "/session.lock");
         require(lock.tryLock(), "Журнал уже открыт или каталог недоступен для записи.");
         Database db;
         db.onLogError = [] {
@@ -33,9 +35,12 @@ int main(int argc, char **argv) {
         QString user;
         while (login(db,user)) {
             db.initialize();
+            prepareSamples();
             bool logout = dashboard(db,user);
             db.log("Выход из системы", user);
             if (!logout) break;
+            require(QDir::setCurrent(root), "Каталог данных недоступен.");
+            user.clear();
         }
     } catch (const exception &e) {
         showError(nullptr,e);

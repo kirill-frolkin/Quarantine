@@ -101,7 +101,8 @@ function auth(mode='register'){
     <label>${change?'Новый пароль':'Пароль'}<input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="Не менее 8 символов" required></label>
     ${login?'':'<label>Повторите пароль<input name="repeat" type="password" autocomplete="new-password" required></label>'}
     <label class="check"><input type="checkbox" id="reveal">Показать пароль</label>
-    <button class="primary">${change?'Сохранить':login?'Войти':'Создать и войти'}</button></form></section>`);
+    <button class="primary">${change?'Сохранить':login?'Войти':'Создать и войти'}</button></form>
+    ${change?'':button(login?'Создать учётную запись':'Уже есть учётная запись',login?'register':'login','back')}</section>`);
     const passwords=view.querySelectorAll('input[type=password]');
     byId('reveal').onchange=e=>passwords.forEach(p=>p.type=e.target.checked?'text':'password');
     byId('auth').onsubmit=e=>{
@@ -274,6 +275,7 @@ function navigate(command){
     case 'edit': editor(index,mode);break;
     case 'trash': case 'list': case 'quarantine': case 'snapshot': list(action);break;
     case 'reset': delete filters[mode];list(mode);break;
+    case 'login': case 'register': auth(action);break;
     case 'password': auth('password');break;
     case 'logout': send('logout',{},()=>auth('login'));break;
     case 'stats': statistics();break;

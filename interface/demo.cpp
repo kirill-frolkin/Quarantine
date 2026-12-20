@@ -2,15 +2,20 @@
 #include "processing/scanner.h"
 using namespace std;
 
-void runDemo(Database &db) {
-    db.initialize();
-    require(QDir().mkdir("inbox"), "Не удалось создать папку примеров.");
+void prepareSamples() {
+    if (QDir("inbox/Примеры").exists()) return;
+    require(QDir().mkpath("inbox/Примеры"), "Не удалось создать папку примеров.");
     for (int i = 0; i < sampleNames.size(); ++i) {
-        QFile file("inbox/" + sampleNames[i]);
+        QFile file("inbox/Примеры/" + sampleNames[i]);
         QByteArray bytes = sampleText(Sample(i));
         require(file.open(QIODevice::NewOnly | QIODevice::WriteOnly) && file.write(bytes) == bytes.size(),
                 "Не удалось создать пример.");
     }
+}
+
+void runDemo(Database &db) {
+    db.initialize();
+    prepareSamples();
     dashboard(db,"Демонстрация");
 }
 
