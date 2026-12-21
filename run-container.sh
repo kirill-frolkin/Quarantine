@@ -12,4 +12,4 @@ docker run --rm --user "$(id -u):$(id -g)" --network none --cap-drop ALL \
   --security-opt no-new-privileges --read-only --tmpfs /tmp:mode=1777 \
   -e HOME=/tmp -e LIBGL_ALWAYS_SOFTWARE=1 -e DISPLAY -e XAUTHORITY=/run/xauthority -e QT_X11_NO_MITSHM=1 \
   -v "$cookie:/run/xauthority:ro" -v /tmp/.X11-unix:/tmp/.X11-unix:ro \
-  -v "$data_dir:/data" quarantinedb:final
+  -v "$data_dir:/data" quarantine
